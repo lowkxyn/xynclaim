@@ -24,11 +24,13 @@ class Pausing(RobloxSession):
         self.asked_about_account = False
         self.pause_problem = ""
         self.game_ready = False
-        while self.pause_event.is_set():
+        while True:
             self.put_back_for_now()
             self.bring_back()
             self.wait_for_resume()
             self.get_ready_again()
+            if not self.pause_event.is_set():
+                break
         self.game_ready = True
 
     def put_back_for_now(self) -> None:
@@ -40,8 +42,10 @@ class Pausing(RobloxSession):
 
     def set_up_again(self) -> None:
         """Start over with the game, without a pause."""
+        self.game_ready = False
         self.put_back_for_now()
         self.open_game(only_this_roblox=True)
+        self.game_ready = True
 
     def wait_for_resume(self) -> None:
         self.paused_since = time.monotonic()
@@ -114,11 +118,12 @@ class Pausing(RobloxSession):
     def finish_slot(self, slot: int) -> SlotResult:
         """process_slot, starting over after a pause if you walked off in the middle of it."""
         while True:
-            try:
-                return self.process_slot(slot)
-            except (FocusLost, RobloxClosed) as error:
-                if not self.left_for_a_pause(error):
-                    raise
+            if self.game_ready:
+                try:
+                    return self.process_slot(slot)
+                except (FocusLost, RobloxClosed) as error:
+                    if not self.left_for_a_pause(error):
+                        raise
             self.log(f"Slot {slot}: you left Roblox, so the run pauses now and does this slot again later")
             self.position -= 1  # it isn't done, so it's the next one again
             self.pause()

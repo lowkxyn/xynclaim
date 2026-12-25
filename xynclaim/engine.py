@@ -159,14 +159,14 @@ class DBOGRunner(Pausing, SlotClaimer):
         except (RunStopped, KeyboardInterrupt):
             self.stop_event.set()
             self.errors.append("Run stopped by user")
-            if self.position >= 0 and not self.paused:
-                self.record_unsure_claim(self.queue[self.position])
+            self.record_unsure_claims()
             self.skip_the_rest(
                 "Run stopped by user", "Run stopped before the Day 1 revisit", include_current=not self.paused
             )
             self.log("Run stopped")
         except ResetPassed as error:
             self.errors.append(str(error))
+            self.record_unsure_claims()
             missed = "The daily reset passed while the run was paused"
             self.skip_the_rest(missed, missed)
             self.log(str(error))
@@ -197,7 +197,7 @@ class DBOGRunner(Pausing, SlotClaimer):
     def visit_slots(self) -> None:
         """Take the slots one by one. The queue can grow: see plan_second_visits."""
         while self.position + 1 < len(self.queue):
-            if self.pause_event.is_set():
+            if self.pause_event.is_set() or not self.game_ready:
                 self.pause()
             self.position += 1
             self.check_stopped()
@@ -233,7 +233,8 @@ class DBOGRunner(Pausing, SlotClaimer):
             )
             self.log(f"Slot {slot}: RESULT PRESERVED — {detail}")
             can_carry_on = self.back_to_the_menu(error.__cause__)
-            if not can_carry_on or isinstance(error.__cause__, OSError):  # a full disk is worth telling
+            full_disk = isinstance(error.__cause__, OSError) and not isinstance(error.__cause__, TimeoutError)
+            if not can_carry_on or full_disk:
                 self.errors.append(f"Slot {slot}: {detail}")
             if can_carry_on:
                 return True
@@ -305,16 +306,21 @@ class DBOGRunner(Pausing, SlotClaimer):
     def back_to_the_menu(self, error: BaseException | None) -> bool:
         """Something went wrong in a slot. Set the game up again, so it doesn't cost the other slots.
 
-        False means it didn't work, or shouldn't be tried: you left, or closed Roblox.
+        False means it didn't work, or shouldn't be tried: you left, or closed Roblox. If you left after
+        pressing PAUSE that's fine, and the game isn't ready until after the pause.
         """
         if isinstance(error, (FocusLost, RobloxClosed)) or not self.process_running():
             return False
         self.log("Something went wrong, so going back to the main menu")
         try:
             self.set_up_again()
-        except (RunStopped, FocusLost):
+        except RunStopped:
             raise
         except Exception as problem:
+            if self.left_for_a_pause(problem):
+                return True
+            if isinstance(problem, FocusLost):
+                raise
             self.log(f"Couldn't get back to the main menu: {type(problem).__name__}: {problem}")
             return False
         return True
@@ -335,6 +341,12 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.skip_the_rest("Navigation failed after a held slot")
             return False
         return True
+
+    def record_unsure_claims(self) -> None:
+        """The run ends early. A slot whose Claim was clicked may still be waiting for its second try."""
+        for slot in self.slots:
+            if not any(result.slot == slot and result.status.startswith("claimed") for result in self.results):
+                self.record_unsure_claim(slot)
 
     def record_unsure_claim(self, slot: int) -> None:
         """If the run ends right after the Claim click, say so. "Not attempted" would be wrong."""

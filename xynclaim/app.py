@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from xynclaim import engine, paths, roblox_window
+from xynclaim import claim_state, engine, paths, roblox_window
 from xynclaim import schedule
 from xynclaim.settings import SettingsError, default_settings, load_settings
 from xynclaim.bridge import XynClaimAPI, launch_webview
@@ -47,6 +47,7 @@ def scheduled_start(api: XynClaimAPI) -> None:
             return
         if settings.access_mode != "owner":
             api.report_missed_run("Automatic runs need your own server, but XynClaim is set to a friend's code")
+            close_when_unused(api)
             return
         if roblox_in_use():
             if settings.schedule_roblox_busy == "skip":
@@ -85,16 +86,22 @@ def scheduled_start(api: XynClaimAPI) -> None:
         if not settings.schedule_enabled or settings.access_mode != "owner":
             api._safe_log("Scheduled run cancelled because saved preferences changed")
             return
+        run = {"slot_count": settings.slot_count, "slots": list(settings.slots),
+               "access_mode": "owner", "close_when_done": settings.close_when_done,
+               "public_fallback": settings.public_fallback,
+               "scheduled_day1": settings.schedule_day1}
         try:
-            api.start_run({"slot_count": settings.slot_count, "slots": list(settings.slots),
-                       "access_mode": "owner", "close_when_done": settings.close_when_done,
-                       "public_fallback": settings.public_fallback,
-                       "scheduled_day1": settings.schedule_day1})
-        except ValueError as error:  # no slot is due
-            api.report_missed_run(f"Automatic run not started: {error}")
+            claim_state.load_claim_state()
+        except RuntimeError as error:  # it was damaged and has been put aside, so the run goes by the panels
+            api._safe_log(str(error))
+        api.start_run(run)
         close_when_unused(api)
     except (OSError, RuntimeError, ValueError) as error:
-        api._safe_log(f"Scheduled run could not start: {error}")
+        if api._close_requested or (api._worker is not None and api._worker.is_alive()):
+            api._safe_log(f"Automatic run not started: {error}")  # you were quicker
+            return
+        api.report_missed_run(f"Automatic run not started: {error}")
+        close_when_unused(api)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -126,6 +133,9 @@ def main(argv: list[str] | None = None) -> None:
             api._safe_log(schedule_error)
         if scheduled and settings_valid:
             scheduled_start(api)
+        elif scheduled:
+            api.report_missed_run(f"Automatic run not started: {schedule_error}")
+            close_when_unused(api)
 
     launch_webview(scheduled=scheduled, on_ready=ready if scheduled or schedule_error else None)
 

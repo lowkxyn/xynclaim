@@ -1,6 +1,8 @@
 """The plan for the slots: what's still to do, and whether today is the day to claim each one."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from xynclaim import claim_state, paths
 from xynclaim.errors import SlotHeld
 from xynclaim.history import read_history
@@ -83,7 +85,19 @@ class SlotPlan:
         """An earlier run today may have been cut off between the Day 1 claims."""
         from xynclaim.settings import recorded_day_today
 
-        return recorded_day_today(claim_state.load_claim_state().get(str(slot), {})) == (1, True)
+        saved = claim_state.load_claim_state().get(str(slot), {})
+        return SlotPlan.day_clicked_today(saved) == 1 or recorded_day_today(saved) == (1, True)
+
+    @staticmethod
+    def day_clicked_today(saved: dict[str, object]) -> int | None:
+        """The day whose Claim was clicked since the last reset without the run seeing it land.
+        Landed or not, that's the day the slot was on today."""
+        from xynclaim.settings import next_daily_reset
+
+        pending = claim_state.read_pending_claim(saved)
+        if pending is None or next_daily_reset(datetime.fromisoformat(pending.started_utc)) != next_daily_reset():
+            return None
+        return pending.day
 
     # Should this slot be claimed today?
 
@@ -169,7 +183,10 @@ class SlotPlan:
         for result in self.results:
             if result.slot == target and result.status == "failed" and result.day is not None:
                 return result.day  # refused today, but its day was read
-        day, claimed_today = recorded_day_today(claim_state.load_claim_state().get(str(target), {}))
+        saved = claim_state.load_claim_state().get(str(target), {})
+        if (day := self.day_clicked_today(saved)) is not None:
+            return day
+        day, claimed_today = recorded_day_today(saved)
         if target in self.slots and not claimed_today:
             return None
         return day

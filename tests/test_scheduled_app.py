@@ -4,8 +4,9 @@ from unittest import mock
 
 import pytest
 
+from fake_game import SECOND_ROBLOX, FakeGame, Slot
 from xynclaim import engine
-from xynclaim import app, bridge, roblox_window
+from xynclaim import app, bridge, paths, roblox_window
 from xynclaim.history import read_history
 from xynclaim.settings import default_settings, load_settings, save_settings
 from xynclaim.bridge import XynClaimAPI
@@ -254,3 +255,83 @@ def test_a_night_with_nothing_due_is_in_history(scheduled_api, engine_files):
     [record] = read_history(engine_files / "history.jsonl")
     assert "No selected slots are due" in record["errors"][0]
     api._window.destroy.assert_called_once()
+
+
+# A night that goes wrong is in History with the reason, and its window doesn't stay behind
+
+
+@pytest.fixture
+def night(tmp_path, monkeypatch):
+    games = []
+    monkeypatch.setattr(app, "UNUSED_WINDOW_SECONDS", 0)
+
+    def run(setup=None, **settings):
+        game = FakeGame({1: Slot(streak=3)}, running=True, screen="main_menu")
+        games.append(game)
+        game.last_touched = -5000  # nobody has touched the PC for hours
+        game.install(tmp_path)
+        api = XynClaimAPI(tmp_path / "settings.json")
+        api._bind_window(mock.MagicMock())
+        save_settings(api.settings_path, replace(
+            default_settings(), schedule_enabled=True, slots=(1,), sequence_modes={1: "always"},
+            sequence_align_targets={}, webhook_enabled=True, webhook_blob="saved", **settings))
+        if setup:
+            setup(game, api)
+        with mock.patch.object(bridge, "send_webhook") as send, mock.patch.object(bridge, "unprotect_secret"):
+            app.scheduled_start(api)
+        return game, api, send, read_history(paths.HISTORY_PATH)
+
+    yield run
+    for game in games:
+        game.uninstall()
+
+
+def test_two_roblox_windows_at_night_are_in_history(night):
+    game, api, send, history = night(lambda game, _api: game.windows.update({SECOND_ROBLOX: (50, 50, 1000, 700)}))
+
+    assert game.claims == [] and len(history) == 1 and "Roblox" in history[0]["errors"][0]
+    send.assert_called_once()
+    assert api.get_state()["status"] == "needs_attention"
+    api._window.destroy.assert_called_once()
+
+
+def test_a_damaged_claim_file_does_not_cost_the_night(night):
+    game, _api, _send, history = night(
+        lambda _game, api: (api.settings_path.parent / "claim_state.json").write_text('{"1": {"claimed_d'))
+
+    assert game.claims == [(1, 4)] and history[0]["errors"] == []
+
+
+def test_a_friends_code_at_night_closes_its_window(night):
+    _game, api, _send, history = night(access_mode="shared")
+
+    assert "your own server" in history[0]["errors"][0]
+    api._window.destroy.assert_called_once()
+
+
+def test_damaged_settings_at_night_are_in_history(tmp_path, engine_files, monkeypatch):
+    monkeypatch.setattr(app, "UNUSED_WINDOW_SECONDS", 0)
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text("{")
+    monkeypatch.setattr(app.paths, "SETTINGS_PATH", settings_path)
+    monkeypatch.setattr(app.paths, "migrate_legacy_data", lambda: None)
+    api = XynClaimAPI(settings_path)
+    api._bind_window(mock.MagicMock())
+    monkeypatch.setattr(app, "launch_webview", lambda scheduled, on_ready: on_ready(api))
+
+    app.main(["--scheduled"])
+
+    history = read_history(tmp_path / "history.jsonl")
+    assert len(history) == 1 and "Automatic run not started" in history[0]["errors"][0]
+    assert settings_path.read_text() == "{"  # it's still there for you to look at
+    api._window.destroy.assert_called_once()
+
+
+def test_a_run_you_started_first_is_left_alone(night):
+    def busy(_game, api):
+        api._worker = mock.Mock(is_alive=lambda: True)
+
+    _game, api, _send, history = night(busy)
+
+    assert history == [] and api._final_report is None
+    api._window.destroy.assert_not_called()

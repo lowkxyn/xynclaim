@@ -24,7 +24,7 @@ Windows 10 or 11 (64-bit), a display that fits a 1920 × 1080 Roblox window (192
 
 It installs for your Windows account only, to `%LOCALAPPDATA%\Programs\XynClaim`. It doesn't install a service, driver or extension. See [INSTALL.md](INSTALL.md) for removal and troubleshooting.
 
-Roblox may already be open, or XynClaim can launch Dragon Generations. If it is already open, begin from the DBOG main menu.
+Roblox may already be open, or XynClaim can launch Dragon Generations. If DBOG is already open, any screen is fine: the run goes to the main menu by itself.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ Choose the number of character slots available on the account, from 1 to 12, the
 
 ## Server access
 
-- **My server** preserves the private-network code that DBOG fills in for the owner. XynClaim never clicks **Create Code**.
+- **My server** preserves the private-network code that DBOG fills in for the owner. XynClaim never clicks **Generate**, which would replace that code.
 - **Shared code** replaces the field with a friend’s code for the active run. The code is held in memory only and masked in the UI. XynClaim clears a visible code field during normal cleanup; if Windows focus or game state makes that impossible, the run reports an explicit cleanup error instead of claiming it succeeded.
 - **Public last resort** is off by default. When explicitly enabled, XynClaim attempts public-server entry only after private access was rejected. It never silently falls back to public.
 
@@ -59,7 +59,7 @@ By default Roblox stays open; **Close when done** closes only the Roblox process
 
 The **Schedule** screen can register a Windows Task Scheduler task named `XynClaim Daily` that starts XynClaim a set number of minutes after the daily reset (30 by default) and runs your saved slots in the compact pill. It only runs while you're signed in, so leave the PC on and unlocked. A laptop doesn't have to be charging. It needs your own server: a friend's code is never saved. With catch-up on, a missed time runs as soon as the PC is back. If you're playing Roblox at that time, XynClaim waits up to 2 hours or skips, whichever you chose. A Roblox nobody has touched the PC for in 20 minutes doesn't count, because by then it has disconnected you. A run that didn't start shows up in History with the reason. The window closes itself 10 minutes after the run, unless you clicked in it. Uninstalling removes the task.
 
-The result for a normal closed daily panel is **claimed, unverified**. XynClaim saves the receipt region locally but does not pretend it read every reward. It also recognizes DBOG’s visible **Global reward locked** receipt and records `claimed_global_locked` with the observed `+10 Mastery Points` fallback separately from the expected streak reward.
+After a claim XynClaim reads the reward popup and saves a picture of it locally. If it couldn't read the popup, the result is **claimed, unverified**: the claim counted, but the reward isn't confirmed. It also recognizes DBOG’s visible **Global reward locked** receipt and records `claimed_global_locked` with the observed `+10 Mastery Points` fallback separately from the expected streak reward.
 
 The planner never skips by weekday and does not guess what a missed day does. Each slot has one explicit mode:
 
@@ -70,7 +70,7 @@ The planner never skips by weekday and does not guess what a missed day does. Ea
 
 New setups start with slot 1 on Claim and the other slots aligned with it. **Align other slots with slot 1** restores that.
 
-Optional run controls can mute only Roblox, persist Roblox graphics quality 1 for the next launch, and temporarily lower Roblox CPU priority. Audio and CPU priority are restored after the run. If Roblox is already open, the graphics change waits for its next launch rather than rewriting a file the live client may overwrite.
+Optional run controls can mute only Roblox, lower its graphics to 1, and lower its CPU priority. All three go back to what they were after the run. Low graphics uses Roblox's own Shift+F10 and F10 keys, so it needs Graphics Mode on Manual; on Automatic it does nothing.
 
 The title bar shows the daily reset in your PC’s local time. DBOG gives out new rewards at 00:00 UTC, all year: the countdown on its daily panel says so in summer, and winter claims made at 00:30 UTC counted for the new day. It isn’t an official timing guarantee.
 

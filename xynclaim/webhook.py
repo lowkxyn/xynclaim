@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import http.client
 import json
 import re
 import urllib.error
@@ -68,14 +69,14 @@ def webhook_payload(report: object) -> dict[str, object]:
         day_label = f" · Day {day}" if isinstance(day, int) and 1 <= day <= 14 else ""
         route = " · PUBLIC FALLBACK" if getattr(slot, "server_route", "private") == "public_fallback" else ""
         received = getattr(slot, "received_reward", None)
-        # OCR text: keep a misread from flooding the post or breaking Discord's field limit.
-        if isinstance(received, str) and len(received) > 80:
-            received = received[:77] + "..."
-        reward_label = (
-            f" · RECEIVED {received}"
-            if status in {"CLAIMED GLOBAL LOCKED", "CLAIMED VERIFIED"} and received
-            else ""
-        )
+        reward_label = ""
+        if isinstance(received, str) and received and status in {"CLAIMED GLOBAL LOCKED", "CLAIMED VERIFIED"}:
+            # Discord refuses the whole post if this field is over 1,024 characters.
+            line = 1024 // min(len(slots), 12) - 1
+            room = min(80, line - len(f"{label} · {status}{day_label} · RECEIVED {route}"))
+            if len(received) > room:
+                received = received[:room - 3] + "..."
+            reward_label = f" · RECEIVED {received}"
         slot_lines.append(f"{label} · {status}{day_label}{reward_label}{route}")
     return {
         "username": "XynClaim",
@@ -131,3 +132,5 @@ def send_webhook(url: str, payload: dict[str, object], timeout: float = 10.0) ->
         raise OSError(f"Discord returned HTTP {error.code}") from error
     except urllib.error.URLError as error:
         raise OSError(f"Couldn't reach Discord: {error.reason}") from error
+    except http.client.HTTPException as error:
+        raise OSError(f"Discord's answer made no sense ({type(error).__name__})") from error

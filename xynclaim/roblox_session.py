@@ -37,6 +37,7 @@ class RobloxSession(DailyPanel):
         already_running = self.ensure_roblox_window(only_this_roblox)
         if self.roblox_pid != used_before:
             self.opened_roblox = not already_running
+            self._original_priority = self._window_restore = None  # those were the other Roblox's
         self.size_window(only_this_roblox)
         # Only now is it certain which display Roblox is on.
         self.make_room(self.geometry.hwnd)
@@ -58,13 +59,14 @@ class RobloxSession(DailyPanel):
         self.input.set_geometry(self.geometry)
         if not roblox_window.focus_roblox(self.geometry.hwnd):
             raise RuntimeError("Couldn't focus Roblox before window setup")
-        self.geometry, self._window_restore = window_size.prepare_roblox_window(
+        self.geometry, before = window_size.prepare_roblox_window(
             self.geometry,
             self.input,
             self.normal_input_guard,
             self.run_display,
             rollback_guard=self.require_focus,
         )
+        self._window_restore = self._window_restore or before  # still there if a pause couldn't put it back
         self.wait_until_window_settles(only_this_roblox)
         if (self.geometry.width, self.geometry.height) != (SCREEN_WIDTH, SCREEN_HEIGHT):
             raise RuntimeError(
@@ -100,13 +102,13 @@ class RobloxSession(DailyPanel):
 
     def put_everything_back(self, close_roblox: bool) -> None:
         """Undo what open_game changed on the PC. Each step forgets what it undid, so open_game can
-        run again after this."""
+        run again after this. What couldn't be undone is kept for the next time."""
         # This needs Roblox in front to tidy up, so it takes focus back.
         self._focus_stop_armed = False
         self._tidying_up = True
         if self._original_priority is not None and self.roblox_handle:
-            self.clean_up(self.restore_priority, "CPU priority restore failed")
-            self._original_priority = None
+            if self.clean_up(self.restore_priority, "CPU priority restore failed"):
+                self._original_priority = None
         if self._shared_code_may_be_visible and self.process_running():
             self.clean_up(self.clear_visible_shared_code, "Shared-code field cleanup could not be confirmed")
         if self._graphics_restore_level and self.process_running():
@@ -130,8 +132,8 @@ class RobloxSession(DailyPanel):
             self.clean_up(self.capture.close, "Capture cleanup failed")
             self.capture = None
         if self._window_restore is not None and not close_roblox and self.process_running():
-            self.clean_up(self.restore_window, "Window restore failed")
-        self._window_restore = None
+            if self.clean_up(self.restore_window, "Window restore failed"):
+                self._window_restore = None
         if self._display_awake:
             self.clean_up(pc_settings.release_display_awake, "Power cleanup failed")
             self._display_awake = False
@@ -142,15 +144,17 @@ class RobloxSession(DailyPanel):
             ctypes.windll.kernel32.CloseHandle(self.roblox_handle)
             self.roblox_handle = None
 
-    def clean_up(self, step: Callable[[], None], problem: str, advice: str = "") -> None:
+    def clean_up(self, step: Callable[[], None], problem: str, advice: str = "") -> bool:
         """Do one clean-up step. If it fails, write that down so the others still run."""
         try:
             step()
+            return True
         except Exception as error:
             reason = f"{type(error).__name__}: {error}"
             detail = f"{problem} ({reason}); {advice}" if advice else f"{problem}: {reason}"
             self.errors.append(detail)
             self.log(detail)
+            return False
 
     def restore_priority(self) -> None:
         if not ctypes.windll.kernel32.SetPriorityClass(self.roblox_handle, self._original_priority):
@@ -229,7 +233,8 @@ class RobloxSession(DailyPanel):
                 raise RuntimeError("Couldn't read Roblox process priority")
             if not ctypes.windll.kernel32.SetPriorityClass(self.roblox_handle, 0x00004000):
                 raise RuntimeError("Couldn't lower Roblox process priority")
-            self._original_priority = int(priority)
+            if self._original_priority is None:
+                self._original_priority = int(priority)
             self.log("Roblox CPU priority lowered for this run")
         if self.mute_roblox:
             self._audio_restore = pc_settings.mute_process_audio(self.roblox_pid)

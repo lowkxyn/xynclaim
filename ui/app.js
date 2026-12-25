@@ -126,6 +126,7 @@
   let prefsTimer = null;
   const savePrefs = () => {
     clearTimeout(prefsTimer);
+    if (!selectedSlots().length) return toast("Pick at least one slot. Until then your last choice stays saved", true);
     prefsTimer = setTimeout(() => {
       invoke("save_run_prefs", {
         slot_count: state.prefs.slot_count,
@@ -133,7 +134,7 @@
         access_mode: state.prefs.access_mode,
         close_when_done: state.prefs.close_when_done,
         public_fallback: state.prefs.public_fallback,
-      }, { quiet: true });
+      });
     }, 300);
   };
 
@@ -374,7 +375,7 @@
       : runText(run);
     $("#pillText").title = $("#pillText").textContent;
     $("#pillDot").className = `dot pywebview-drag-region ${RUN_DOTS[run]}`;
-    $("#pillStop").disabled = !state.running || run === "stopping";
+    $("#pillStop").disabled = !state.running || run === "stopping" || run === "finishing";
     $("#pillStop").textContent = run === "stopping" ? "Stopping…" : "Stop";
     const slots = state.activeSlots.length ? state.activeSlots : selectedSlots();
     const currentIndex = slots.indexOf(state.currentSlot);
@@ -411,7 +412,8 @@
   // One run state drives the status line, dots, START/STOP and the pill.
   const runState = () => {
     if (state.running) {
-      if (state.status === "stopping") return "stopping";
+      if (state.status === "stopping" || state.status === "waiting") return state.status;
+      if (["complete", "needs_attention", "failed"].includes(state.status)) return "finishing";
       if (state.status === "paused" || state.status === "pausing") return state.status;
       if (state.status === "starting" || state.status === "idle") return "starting";
       return "running";
@@ -420,8 +422,8 @@
     const finished = { complete: "done", needs_attention: "attention", failed: "failed" }[state.status];
     return finished ?? (state.report ? "done" : "idle");
   };
-  const RUN_DOTS = { idle: "idle", starting: "live", running: "live", pausing: "live", paused: "warn", stopping: "live", done: "", attention: "warn", failed: "bad" };
-  const START_LABELS = { starting: "STARTING…", running: "CLAIMING…", pausing: "PAUSING…", paused: "PAUSED", stopping: "STOPPING…" };
+  const RUN_DOTS = { idle: "idle", waiting: "live", finishing: "live", starting: "live", running: "live", pausing: "live", paused: "warn", stopping: "live", done: "", attention: "warn", failed: "bad" };
+  const START_LABELS = { waiting: "WAITING…", finishing: "FINISHING…", starting: "STARTING…", running: "CLAIMING…", pausing: "PAUSING…", paused: "PAUSED", stopping: "STOPPING…" };
   const PAUSE_LABELS = { pausing: "KEEP GOING", paused: "RESUME" };
 
   const runSummary = () => {
@@ -435,6 +437,8 @@
 
   const runText = (run) => ({
     idle: "Ready",
+    waiting: "You're using Roblox, so today's run waits up to 2 hours",
+    finishing: "Finishing up…",
     starting: "Starting…",
     pausing: "Pausing…",
     paused: "Paused",
@@ -455,11 +459,11 @@
     }
     const resting = Date.now() < state.pauseRestsUntil;
     for (const id of ["#pauseButton", "#pillPause"]) {
-      $(id).hidden = !state.running;
+      $(id).hidden = !state.running || run === "waiting" || run === "finishing";
       $(id).disabled = resting || run === "stopping";
     }
     $("#pillPause").textContent = { pausing: "Keep going", paused: "Resume" }[run] ?? "Pause";
-    $("#pauseKey").hidden = !state.running || !state.pauseHotkey;
+    $("#pauseKey").hidden = button.hidden || !state.pauseHotkey;
     $("#pauseKeyLabel").textContent = state.pauseHotkey;
   };
 
@@ -483,7 +487,7 @@
     $("#startButton").disabled = state.running || state.starting || state.settingsError;
     $("#startButton").textContent = START_LABELS[run] ?? "START";
     renderPauseButtons(run);
-    $("#stopButton").disabled = !state.running || run === "stopping";
+    $("#stopButton").disabled = !state.running || run === "stopping" || run === "finishing";
     $("#stopButton").textContent = run === "stopping" ? "STOPPING…" : "STOP";
     if (state.compact) renderPill();
   };

@@ -346,6 +346,18 @@ test("PAUSE turns into KEEP GOING and RESUME, and rests a second each time", asy
   assert.equal(button.disabled, true);
 });
 
+test("waiting for Roblox and sending the report have no PAUSE, and only waiting has a STOP", () => {
+  const runtime = appRuntime();
+  for (const [status, label, stops] of [["waiting", "WAITING…", true], ["complete", "FINISHING…", false], ["needs_attention", "FINISHING…", false]]) {
+    runtime.app.update({ running: true, status, pause_hotkey: "F7" });
+    assert.equal(runtime.element("#startButton").textContent, label);
+    assert.equal(runtime.element("#stopButton").disabled, !stops);
+    for (const id of ["#pauseButton", "#pillPause", "#pauseKey"]) assert.equal(runtime.element(id).hidden, true, `${status} ${id}`);
+  }
+  runtime.app.update({ running: false, status: "complete" });
+  assert.equal(runtime.element("#startButton").textContent, "START");
+});
+
 test("a slot with nothing to claim isn't an issue", () => {
   const runtime = appRuntime();
   const report = { slots: [{ slot: 1, status: "claimed_verified" }, { slot: 2, status: "no_daily" }] };

@@ -41,14 +41,15 @@ def summarize(records: list[dict], claim_state: dict, slot_count: int, today: da
     daily: dict[date, dict] = defaultdict(lambda: {"claims": 0, "run_seconds": 0.0, "timed_runs": 0})
     slot_data = {slot: {"slot": slot, "claims": 0, "missed": 0, "verified_pct": 0, "zeni": 0, "streak_day": None} for slot in range(1, slot_count + 1)}
     slot_verified: Counter[int] = Counter()
-    claim_dates: dict[int, set[date]] = defaultdict(set)
+    claim_dates: dict[int, set[date]] = defaultdict(set)  # DBOG's days, which begin at 00:00 UTC
     run_times: list[float] = []
     slot_times: list[float] = []
     claims = verified = unread = 0
 
     for record in records:
         run_date = _local_date(record.get("started_utc"))
-        run_seconds = _number(record.get("total_seconds"))
+        started = _utc_stamp(record.get("started_utc"))
+        run_seconds = _number(record.get("total_seconds")) or None  # 0 is a run that never started
         if run_seconds is not None:
             run_times.append(run_seconds)
         if run_date is not None:
@@ -75,7 +76,7 @@ def summarize(records: list[dict], claim_state: dict, slot_count: int, today: da
             slot_data[slot]["claims"] += 1
             if run_date is not None:
                 daily[run_date]["claims"] += 1
-                claim_dates[slot].add(run_date)
+                claim_dates[slot].add(started.date())
             reward = result.get("received_reward")
             read = isinstance(reward, str) and bool(reward.strip())
             if status == "claimed_verified" or (status == "claimed_global_locked" and read):

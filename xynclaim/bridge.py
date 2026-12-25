@@ -252,12 +252,16 @@ class XynClaimAPI:
         return public
 
     def _paused(self) -> bool:
-        return self._runner is not None and self._runner.paused and not self._stop_event.is_set()
+        return self._runner is not None and self._runner.paused and self._still_going()
+
+    def _still_going(self) -> bool:
+        """Not stopping, and not only sending the report."""
+        return not self._stop_event.is_set() and self._final_report is None
 
     def _run_status(self) -> str:
         if self._paused():
             return "paused"
-        if self._pause_event.is_set() and self._runner is not None and not self._stop_event.is_set():
+        if self._pause_event.is_set() and self._runner is not None and self._still_going():
             return "pausing"
         return self._status
 
@@ -280,7 +284,7 @@ class XynClaimAPI:
                 "running": self._scheduled_waiting or (self._worker is not None and self._worker.is_alive()),
                 "status": self._run_status(),
                 # What the run is waiting for and what happens next, or nothing if it's just busy.
-                "what_next": self._runner.what_next() if self._runner and not self._stop_event.is_set() else "",
+                "what_next": self._runner.what_next() if self._runner and self._still_going() else "",
                 "hotkey": self._hotkey_listener.label if self._hotkey_listener else "",
                 "pause_hotkey": self._pause_listener.label if self._pause_listener else "",
                 "hotkey_start_requested": self._consume_hotkey_start(),
@@ -465,7 +469,9 @@ class XynClaimAPI:
             str(config.get("server_profile", "")), access_mode, shared_code
         )
         settings = self._settings()
-        if config.get("scheduled_day1") == "hold":
+        automatic = "scheduled_day1" in config
+        skip_day_one = config.get("scheduled_day1") == "hold"
+        if skip_day_one:
             modes = dict(settings.sequence_modes)
             state = claim_state.load_claim_state()
             # The planner's hold mode is the existing way to suppress a Day 1 claim.
@@ -506,6 +512,8 @@ class XynClaimAPI:
                     server_code=shared_code,
                     server_profile=profile,
                     configured_slot_count=slot_count,
+                    # A slot can be on Day 1 without its last claim saying so.
+                    min_claim_day=2 if skip_day_one else 1,
                     allow_public_fallback=public_fallback,
                     run_display=run_display,
                     mute_roblox=mute_roblox,
@@ -531,6 +539,9 @@ class XynClaimAPI:
                 self._send_to_discord(report)
             except Exception as error:
                 message = server_access.redact_secret(f"{type(error).__name__}: {error}", shared_code)
+                if automatic and self._final_report is None:
+                    self.report_missed_run(message)
+                    return
                 with self._lock:
                     self._last_error = message
                     self._status = "failed"
@@ -599,7 +610,10 @@ class XynClaimAPI:
     def report_missed_run(self, reason: str) -> None:
         """An automatic run didn't start. Leave that in History and on Discord, like a run that went wrong."""
         self._safe_log(reason)
-        settings = self._settings()
+        try:
+            settings = self._settings()
+        except SettingsError:
+            settings = default_settings()  # a damaged file, and that may be the very reason
         now = datetime.now(timezone.utc).isoformat()
         report = reports.RunReport(
             app_version=APP_VERSION,
@@ -626,7 +640,8 @@ class XynClaimAPI:
 
     def stop_run(self) -> dict[str, object]:
         with self._lock:
-            active = self._scheduled_waiting or (self._worker is not None and self._worker.is_alive())
+            busy = self._worker is not None and self._worker.is_alive() and self._final_report is None
+            active = self._scheduled_waiting or busy
             if active:
                 self._stop_event.set()
                 self._status = "stopping"
@@ -777,6 +792,9 @@ class XynClaimAPI:
                 stale = True
             if stale:
                 next_day = None
+            if not stale and claimed_at >= last_reset and slot not in todays_rewards:
+                # The run began before the reset and got to this slot after it.
+                todays_rewards[slot] = observed.get("received_reward") or "Claimed (popup not read)"
             slots.append({"slot": slot, "claimed_today": todays_rewards.get(slot),
                           "streak_day": day,
                           "stale": stale and day is not None,

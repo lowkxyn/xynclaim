@@ -183,6 +183,7 @@ class GameScreen:
         """
         with self.clock_stopped():
             in_front, since = "", time.monotonic()
+            tried_at = float("-inf")
             try:
                 while not self.roblox_in_front():
                     self.check_stopped()
@@ -196,10 +197,14 @@ class GameScreen:
                                 "Waiting while you're in XynClaim. The run carries on when you click Roblox, "
                                 f"or {self.in_app_seconds():.0f} seconds after you stop using the mouse and keyboard"
                             )
-                    if self.in_the_app and self.seconds_until_carrying_on() > 0:
+                    # Getting Roblox back presses Alt, and Windows counts that as you using the keyboard.
+                    if self.in_the_app and self.seconds_until_carrying_on() > 0 and (
+                        roblox_window.seconds_since_last_input() < time.monotonic() - tried_at
+                    ):
                         since = time.monotonic()
                     elif self.in_the_app:
                         roblox_window.focus_roblox(self.geometry.hwnd)
+                        tried_at = time.monotonic()
                     if time.monotonic() - since >= AWAY_SECONDS[in_front]:
                         raise FocusLost(
                             "Roblox didn't come back to the front, so the run stopped" if self.in_the_app else

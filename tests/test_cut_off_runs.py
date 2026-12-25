@@ -1,0 +1,320 @@
+"""Runs that are cut off, paused or knocked over at an awkward moment, against the pretend game."""
+import http.client
+from dataclasses import replace
+from datetime import datetime, timezone
+from unittest import mock
+
+import pytest
+
+from fake_game import OTHER_APP, ROBLOX, XYNCLAIM, Slot
+from test_whole_runs import outcomes
+from xynclaim import bridge, paths, stats, webhook
+from xynclaim.reports import SlotResult
+from xynclaim.settings import default_settings, save_settings
+
+DAY_ONE_TOGETHER = {1: "sync", 2: "sync"}
+
+
+def december(day, hour=0, minute=30):
+    return dict(started=datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc))
+
+
+def right_after_the_claim_click(game, act):
+    """Do this once, a blink after the first click on the Claim button."""
+    click = game._click_daily
+
+    def clicked(x, y):
+        if 712 <= y < 765:
+            game.after(0.05, act)
+            game._click_daily = click
+        return click(x, y)
+
+    game._click_daily = clicked
+
+
+def fails_once(runner, name, error):
+    step = getattr(runner, name)
+
+    def fail(*_args, **_options):
+        setattr(runner, name, step)
+        raise error
+
+    setattr(runner, name, fail)
+
+
+# A claim nobody saw land still says which day the slot was on
+
+
+@pytest.mark.parametrize("reported", [False, True])
+def test_the_day_of_an_unsure_claim_counts_for_lining_up(play, reported):
+    note = {"day": 5, "started_utc": "2026-12-25T00:10:00+00:00", "reported": reported}
+    saved = {"1": {"claimed_day": 4, "next_day": 5, "claimed_utc": "2026-12-24T00:40:00+00:00", "pending_claim": note}}
+
+    game, report = play({1: Slot(streak=5, daily=False), 2: Slot(streak=8)}, saved=saved,
+                        slot_mismatch_policies={1: "always", 2: "align"}, sequence_align_targets={2: 1})
+
+    assert game.claims == [] and outcomes(report)[2] == "held"
+
+
+def test_an_unsure_claim_of_yesterday_says_nothing_about_today(play):
+    note = {"day": 5, "started_utc": "2026-12-24T00:10:00+00:00"}
+
+    game, _ = play({1: Slot(daily=False), 2: Slot(streak=8)}, saved={"1": {"pending_claim": note}},
+                   slot_mismatch_policies={1: "always", 2: "align"}, sequence_align_targets={2: 1})
+
+    assert game.claims == [(2, 9)]
+
+
+def test_day_one_line_up_goes_on_after_a_cut_off_run(play):
+    slots = {1: Slot(), 2: Slot()}
+    first, _ = play(slots, lambda game, _runner: right_after_the_claim_click(game, lambda: game.player_opens(OTHER_APP)),
+                    slot_mismatch_policies=DAY_ONE_TOGETHER, game=december(25))
+    again, report = play(slots, slot_mismatch_policies=DAY_ONE_TOGETHER, game=december(25, 2))
+
+    assert sorted(first.claims + again.claims) == [(1, 1), (2, 1)]
+    assert report.errors == []
+
+
+@pytest.mark.parametrize("day_one, claimed", [("hold", []), ("claim", [(1, 1)])])
+def test_automatic_runs_that_skip_day_one_look_at_the_panel(app, day_one, claimed):
+    def setup(_game, _api):
+        paths.CLAIM_STATE_PATH.write_text(
+            '{"1": {"claimed_day": 13, "next_day": 14, "claimed_utc": "2026-12-23T00:31:00+00:00",'
+            ' "pending_claim": {"day": 14, "started_utc": "2026-12-24T00:31:00+00:00"}}}'
+        )
+
+    game, _ = app({1: Slot(streak=14)}, setup, slot_count=1, scheduled_day1=day_one)
+
+    assert game.claims == claimed
+
+
+# The report tells what happened
+
+
+@pytest.mark.parametrize("end", ["stop while paused", "stop after resume", "reset while paused"])
+def test_a_claim_you_walked_off_from_is_not_called_not_attempted(play, end):
+    def setup(game, runner):
+        def walk_off():
+            runner.pause_event.set()
+            game.player_opens(OTHER_APP)
+            if end == "stop while paused":
+                game.after(60, runner.stop_event.set)
+            if end == "stop after resume":
+                game.after(60, runner.pause_event.clear)
+                game.after(62, runner.stop_event.set)
+
+        right_after_the_claim_click(game, walk_off)
+
+    started = december(25, 23, 50) if end == "reset while paused" else december(25)
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, game=started)
+
+    assert game.claims == [(1, 4)]
+    assert outcomes(report) == {1: "failed", 2: "not_attempted"}
+    assert "couldn't see whether it landed" in report.slots[0].detail
+
+
+def test_a_menu_that_was_slow_once_is_no_error(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        lambda _game, runner: fails_once(runner, "return_to_main_menu", TimeoutError("menu")))
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+
+
+# Pausing while the run is getting back on its feet
+
+
+@pytest.mark.parametrize("broken", ["open_private_slot", "return_to_main_menu"])
+@pytest.mark.parametrize("seconds", [0.5, 1, 2, 3, 5, 8, 12, 20])
+@pytest.mark.parametrize("slots", [1, 2])
+def test_pause_and_leave_while_the_run_goes_back_to_the_menu(play, broken, seconds, slots):
+    def setup(game, runner):
+        fails_once(runner, broken, RuntimeError("menu went wrong"))
+        again = runner.set_up_again
+
+        def leave():
+            game.after(seconds, runner.pause_event.set)
+            game.after(seconds + 0.3, lambda: game.player_opens(OTHER_APP))
+            game.after(seconds + 200, runner.pause_event.clear)
+            runner.set_up_again = again
+            again()
+
+        runner.set_up_again = leave
+
+    game, report = play(dict([(1, Slot(streak=3)), (2, Slot())][:slots]), setup)
+
+    assert game.claims == [(1, 4), (2, 1)][:slots]
+    assert report.errors == []
+
+
+def test_leaving_without_pause_while_the_run_goes_back_to_the_menu_still_stops_it(play):
+    def setup(game, runner):
+        fails_once(runner, "open_private_slot", RuntimeError("menu went wrong"))
+        again = runner.set_up_again
+
+        def leave():
+            game.after(12, lambda: game.player_opens(OTHER_APP))
+            again()
+
+        runner.set_up_again = leave
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert game.claims == [] and "switched away" in report.errors[0]
+
+
+# What a pause couldn't put back is put back at the end
+
+
+def test_a_window_that_could_not_be_put_back_once_is_put_back_later(play):
+    before = (100, 80, 1296, 759)
+
+    def setup(game, runner):
+        game.at(20, runner.pause_event.set)
+        game.at(400, runner.pause_event.clear)
+        fails_once(runner, "restore_window", RuntimeError("Windows said no"))
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup,
+                        game=dict(running=True, screen="main_menu", window=before))
+
+    assert game.windows[ROBLOX] == before
+    assert report.errors == []
+
+
+def test_the_priority_that_could_not_be_put_back_once_is_put_back_later(play):
+    seen = {}
+
+    def setup(game, runner):
+        game.at(20, runner.pause_event.set)
+        game.at(400, runner.pause_event.clear)
+        restore = runner.restore_priority
+
+        def remember():
+            seen.setdefault("priorities", []).append(runner._original_priority)
+            restore()
+
+        runner.restore_priority = remember
+        fails_once(runner, "restore_priority", RuntimeError("Windows said no"))
+        lower = runner.apply_run_environment
+
+        def lower_and_look():
+            lower()
+            seen.setdefault("kept", []).append(runner._original_priority)
+
+        runner.apply_run_environment = lower_and_look
+
+    play({1: Slot(streak=3), 2: Slot()}, setup, low_cpu_priority=True)
+
+    assert len(set(seen["kept"])) == 1 and seen["priorities"][-1] == seen["kept"][0]
+
+
+# Windows counts the Alt press that brings Roblox back as you using the keyboard
+
+
+def test_a_roblox_that_never_comes_back_ends_the_run(play):
+    def leave(game):
+        game.focus_allowed = False
+        game.player_opens(XYNCLAIM)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, lambda game, _runner: game.at(60, lambda: leave(game)))
+
+    assert "didn't come back to the front" in report.errors[0]
+    assert game.now - 1000 < 120
+
+
+# The window while the report is on its way to Discord
+
+
+def with_discord(send):
+    def setup(_game, api):
+        save_settings(api.settings_path, replace(default_settings(), sequence_modes={}, sequence_align_targets={},
+                                                 webhook_enabled=True, webhook_blob="saved"))
+        send(api)
+
+    return setup
+
+
+@pytest.fixture
+def discord(monkeypatch):
+    monkeypatch.setattr(bridge, "unprotect_secret", lambda _blob: "link")
+
+    def sends(act):
+        monkeypatch.setattr(bridge, "send_webhook", lambda _url, _payload: act())
+
+    return sends
+
+
+def test_stop_while_the_report_is_sent_changes_nothing(app, discord):
+    seen = []
+
+    def setup(api):
+        discord(lambda: seen.append((api.pause_run(), api.stop_run()["stopping"], api.get_state()["status"])))
+
+    _, api = app({1: Slot(refusals=99)}, with_discord(setup))
+
+    assert seen[0][1:] == (False, "needs_attention")
+    assert api.get_state()["status"] == "needs_attention"
+
+
+def test_a_pause_that_ended_with_the_reset_does_not_look_paused(app, discord):
+    seen = []
+
+    def setup(api):
+        discord(lambda: seen.append((api.get_state()["status"], api.get_state()["what_next"])))
+
+    def begin(game, api):
+        with_discord(setup)(game, api)
+        game.at(60, lambda: api._pause_event.set())
+
+    app({1: Slot(streak=3), 2: Slot()}, begin, game=december(25, 23, 50))
+
+    assert seen == [("needs_attention", "")]
+
+
+def test_a_rubbish_answer_from_discord_is_not_a_failed_run(app, monkeypatch):
+    monkeypatch.setattr(bridge, "unprotect_secret", lambda _blob: "https://discord.com/api/webhooks/123/" + "a" * 60)
+    opener = mock.Mock()
+    opener.open.side_effect = http.client.BadStatusLine("<html>")
+    monkeypatch.setattr(webhook.urllib.request, "build_opener", lambda *_handlers: opener)
+
+    game, api = app({1: Slot(streak=3)}, with_discord(lambda _api: None))
+
+    assert game.claims == [(1, 4)] and opener.open.called
+    assert api.get_state()["status"] == "complete" and api.get_state()["error"] == ""
+
+
+@pytest.mark.parametrize("slots", [1, 5, 12])
+def test_the_longest_rewards_fit_in_a_discord_post(slots):
+    results = [SlotResult(slot, "claimed_global_locked", 14, 60.0, server_route="public_fallback",
+                          received_reward="10x Very Long Consumable Name; " * 9) for slot in range(1, slots + 1)]
+    report = mock.Mock(slots=results, errors=[], total_seconds=700.0, access_mode="owner")
+
+    lines = webhook.webhook_payload(report)["embeds"][0]["fields"][-1]["value"]
+
+    assert len(lines) <= 1024 and len(lines.splitlines()) == slots
+    assert all("PUBLIC FALLBACK" in line and "RECEIVED 10x" in line for line in lines.splitlines())
+
+
+# The dashboard
+
+
+def test_a_slot_claimed_after_the_reset_is_not_due(app):
+    _, api = app({1: Slot(streak=3)}, lambda _game, api: save_settings(
+        api.settings_path, replace(default_settings(), sequence_modes={}, sequence_align_targets={})
+    ), game=december(25, 23, 59))
+
+    slot = api.get_streak()["slots"][0]
+    assert slot["claimed_today"] and slot["streak_day"] == 4
+
+
+def test_longest_streak_and_run_time_go_by_real_runs_and_dbog_days():
+    def run(started, seconds=600.0, status="claimed_verified"):
+        return {"started_utc": started, "total_seconds": seconds,
+                "slots": [{"slot": 1, "status": status, "day": 3, "seconds": seconds}]}
+
+    records = [run("2026-12-20T23:30:00+00:00"), run("2026-12-21T00:10:00+00:00"), run("2026-12-22T23:50:00+00:00"),
+               run("2026-12-23T12:00:00+00:00", 0.0, "not_attempted")]
+
+    totals = stats.summarize(records, {}, 1)["totals"]
+
+    assert totals["longest_streak_days"] == 3
+    assert totals["avg_run_seconds"] == 600

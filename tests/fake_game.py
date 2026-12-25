@@ -248,7 +248,11 @@ class User32(WindowsCalls):
         return 1
 
     AllowSetForegroundWindow = AttachThreadInput = BringWindowToTop = _nothing
-    SetActiveWindow = SetFocus = SetThreadDesktop = keybd_event = mouse_event = _nothing
+    SetActiveWindow = SetFocus = SetThreadDesktop = mouse_event = _nothing
+
+    def keybd_event(self, *_args):
+        self.game.last_touched = self.game.now  # Windows can't tell it from the player's own keys
+        return 1
 
 
 class Wtsapi32(WindowsCalls):

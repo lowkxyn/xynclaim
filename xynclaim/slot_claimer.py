@@ -11,7 +11,7 @@ from xynclaim.claim_state import DAILY_REWARDS
 from xynclaim.daily_panel import DAILY_GRACE_SECONDS, SLOW_PANEL_SECONDS, DailyPanel
 from xynclaim.errors import JoinCodeRejected
 from xynclaim.reports import PostClaimNavigationFailed, SlotResult
-from xynclaim.settings import next_daily_reset, recorded_day_today
+from xynclaim.settings import recorded_day_today
 from xynclaim.slot_plan import SlotPlan
 
 
@@ -147,7 +147,7 @@ class SlotClaimer(DailyPanel, SlotPlan):
             # Claim was clicked and never seen to land. Not proof that it did: the panel may only have
             # been slow. So the note stays, and the next panel settles it.
             clicked = datetime.fromisoformat(pending.started_utc)
-            if next_daily_reset(clicked) == next_daily_reset() and not pending.refused and not pending.reported:
+            if self.day_clicked_today(saved) and not pending.refused and not pending.reported:
                 claim_state.add_to_pending_claim(slot, "reported")
                 self.log(f"Slot {slot}: no daily panel any more, so Day {pending.day} most likely landed")
                 self.claimed_days_today[slot] = (pending.day, clicked)
