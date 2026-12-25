@@ -18,7 +18,7 @@ Delete `%LOCALAPPDATA%\XynClaim` to remove XynClaim’s saved local data. Older 
 
 Discord notification is off by default. If enabled, its webhook URL is encrypted with Windows DPAPI for the current Windows account and stored in `settings.json` only as the protected value. XynClaim validates HTTPS webhook URLs and permits only `discord.com`, `canary.discord.com`, or `ptb.discord.com` webhook hosts.
 
-The notification is a short aggregate run summary: claim count, global-lock count, no-daily count, issue count, duration, and normalized access type (`Owner private server` or `Shared private code`). It does not extract or send a Roblox username, user-entered server-profile label, private server code, screenshot, receipt image, raw report, or diagnostic. It disables mentions through Discord’s `allowed_mentions` setting.
+The notification is a short aggregate run summary: claim count, global-lock count, no-daily count, issue count, the first problem in plain words, duration, and normalized access type (`Owner private server` or `Shared private code`). It does not extract or send a Roblox username, user-entered server-profile label, private server code, screenshot, receipt image, raw report, or diagnostic. It disables mentions through Discord’s `allowed_mentions` setting.
 
 Webhook URLs are credentials. Do not share `settings.json` or its protected blob with someone who can run it as your Windows account. Deleting the saved webhook in XynClaim, or deleting `%LOCALAPPDATA%\XynClaim`, removes the stored protected value.
 

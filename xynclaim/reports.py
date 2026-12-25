@@ -80,6 +80,14 @@ class RunReport:
     errors: list[str]
 
 
+def what_went_wrong(errors: list) -> str:
+    """The first error in plain words. The full text, with the picture's file name, is in the run report."""
+    if not errors:
+        return ""
+    text = re.sub(r"; diagnostic: \S+", "", str(errors[0]))
+    return re.sub(r"\b[A-Z][A-Za-z]+(Error|State|Closed|Lost|Result|Failed): ", "", text)
+
+
 def render_text_report(report: RunReport) -> str:
     lines = [
         f"{APP_NAME} DBOG Daily Claimer run report",

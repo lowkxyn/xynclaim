@@ -120,7 +120,7 @@ def test_stuck_roblox_pids_skips_windowed_and_still_loading_processes(monkeypatc
         '"RobloxPlayerBeta.exe","303","Console","1","300,000 K"\n'
     )
     monkeypatch.setattr(subprocess, "run", mock.Mock(return_value=SimpleNamespace(stdout=tasklist)))
-    monkeypatch.setattr(roblox_window, "_roblox_pids_with_visible_windows", lambda: {101})
+    monkeypatch.setattr(roblox_window, "roblox_pids_with_visible_windows", lambda: {101})
     monkeypatch.setattr(roblox_window, "_process_age_seconds", {202: 90.0, 303: 4.0}.get)
 
     assert roblox_window.stuck_roblox_pids() == [202]

@@ -82,7 +82,8 @@ def task_signature(xml: str) -> tuple[str, ...] | None:
             text("WorkingDirectory").lower(), text("StartWhenAvailable").lower(),
             _task_user_id(text("UserId")), text("CalendarTrigger/Enabled", "true").lower(),
             text("LogonType"), text("RunLevel", "LeastPrivilege"), text("ExecutionTimeLimit"),
-            text("MultipleInstancesPolicy"), text("Settings/Enabled", "true").lower())
+            text("MultipleInstancesPolicy"), text("Settings/Enabled", "true").lower(),
+            text("DisallowStartIfOnBatteries", "true").lower(), text("StopIfGoingOnBatteries", "true").lower())
 
 
 def action_command(app_path: Path, frozen: bool = False, executable: str | None = None) -> tuple[str, str]:
@@ -121,8 +122,13 @@ def task_xml(settings: PlannerSettings, app_path: Path, frozen: bool = False,
     ET.SubElement(principal, f"{{{NS}}}RunLevel").text = "LeastPrivilege"
     options = ET.SubElement(root, f"{{{NS}}}Settings")
     ET.SubElement(options, f"{{{NS}}}StartWhenAvailable").text = str(settings.schedule_catch_up).lower()
-    ET.SubElement(options, f"{{{NS}}}MultipleInstancesPolicy").text = "IgnoreNew"
-    ET.SubElement(options, f"{{{NS}}}ExecutionTimeLimit").text = "PT4H"
+    # Windows' own choices would skip the run on a laptop that isn't charging.
+    ET.SubElement(options, f"{{{NS}}}DisallowStartIfOnBatteries").text = "false"
+    ET.SubElement(options, f"{{{NS}}}StopIfGoingOnBatteries").text = "false"
+    # You may have kept last night's window open. That mustn't stop tonight's run, or get closed on you.
+    # Two runs at the same time can't happen: see acquire_run_mutex.
+    ET.SubElement(options, f"{{{NS}}}MultipleInstancesPolicy").text = "Parallel"
+    ET.SubElement(options, f"{{{NS}}}ExecutionTimeLimit").text = "PT0S"
     action = ET.SubElement(ET.SubElement(root, f"{{{NS}}}Actions", Context="Author"), f"{{{NS}}}Exec")
     ET.SubElement(action, f"{{{NS}}}Command").text = command
     ET.SubElement(action, f"{{{NS}}}Arguments").text = arguments

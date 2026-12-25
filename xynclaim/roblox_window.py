@@ -315,7 +315,7 @@ def _process_age_seconds(process_id: int) -> float | None:
     return (ticks(now) - ticks(created)) / 10_000_000
 
 
-def _roblox_pids_with_visible_windows() -> set[int]:
+def roblox_pids_with_visible_windows() -> set[int]:
     user32 = ctypes.windll.user32
     pids: set[int] = set()
 
@@ -348,7 +348,7 @@ def stuck_roblox_pids(min_age_seconds: float = 20.0) -> list[int]:
         int(match.group(1))
         for match in re.finditer(r'^"RobloxPlayerBeta\.exe","(\d+)"', result.stdout, re.IGNORECASE | re.MULTILINE)
     }
-    windowed = _roblox_pids_with_visible_windows()
+    windowed = roblox_pids_with_visible_windows()
     return sorted(
         pid
         for pid in pids - windowed

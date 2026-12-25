@@ -392,7 +392,9 @@ def test_task_signature_ignores_the_start_date_but_not_the_time():
     ("LogonType", "Password"),
     ("RunLevel", "HighestAvailable"),
     ("ExecutionTimeLimit", "PT1H"),
-    ("MultipleInstancesPolicy", "Parallel"),
+    ("MultipleInstancesPolicy", "IgnoreNew"),
+    ("DisallowStartIfOnBatteries", "true"),
+    ("StopIfGoingOnBatteries", "true"),
     ("Settings/Enabled", "false"),
 ])
 def test_task_is_rewritten_when_principal_or_fixed_settings_change(field, value):

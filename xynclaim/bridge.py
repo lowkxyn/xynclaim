@@ -6,7 +6,7 @@ Global hotkey presses stop or pause runs here, or request a start through the UI
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import base64
 import ctypes
@@ -25,6 +25,7 @@ from xynclaim import (
     claim_state,
     engine,
     paths,
+    reports,
     roblox_window,
     server_access,
     window_size,
@@ -110,6 +111,7 @@ class XynClaimAPI:
         self._runner: Any | None = None
         self._live_results: list[dict[str, object]] = []
         self._scheduled_waiting = False
+        self._window_used = False  # you've clicked in it since it opened
         self._screens: list[Any] = []
         self._hotkey_listener: HotkeyListener | None = None
         self._pause_listener: HotkeyListener | None = None
@@ -227,6 +229,7 @@ class XynClaimAPI:
     def _public_report(report: object) -> dict[str, object]:
         data = asdict(report)
         data["server_profile"] = _access_label(str(data.get("access_mode", "owner")))
+        data["problem"] = reports.what_went_wrong(data["errors"])
         return data
 
     @staticmethod
@@ -243,6 +246,7 @@ class XynClaimAPI:
                     "access": _access_label(str(record.get("access_mode", "owner"))),
                     "slots": [slot for slot in slots if isinstance(slot, dict)] if isinstance(slots, list) else [],
                     "errors": errors if isinstance(errors, list) else [],
+                    "problem": reports.what_went_wrong(errors) if isinstance(errors, list) else "",
                 }
             )
         return public
@@ -524,16 +528,7 @@ class XynClaimAPI:
                 with self._lock:
                     self._final_report = self._public_report(report)
                     self._status = "complete" if not report.errors else "needs_attention"
-                try:
-                    notification_settings = self._settings()
-                    if notification_settings.webhook_enabled and notification_settings.webhook_blob:
-                        send_webhook(
-                            unprotect_secret(notification_settings.webhook_blob),
-                            webhook_payload(report),
-                        )
-                        self._safe_log("Discord report delivered")
-                except (OSError, ValueError) as error:
-                    self._safe_log(f"Discord report failed — {error}")
+                self._send_to_discord(report)
             except Exception as error:
                 message = server_access.redact_secret(f"{type(error).__name__}: {error}", shared_code)
                 with self._lock:
@@ -591,6 +586,43 @@ class XynClaimAPI:
             "decisions": {str(slot): reason for slot, reason in decision.reasons.items()},
             "access": _access_label(access_mode),
         }
+
+    def _send_to_discord(self, report: reports.RunReport) -> None:
+        try:
+            settings = self._settings()
+            if settings.webhook_enabled and settings.webhook_blob:
+                send_webhook(unprotect_secret(settings.webhook_blob), webhook_payload(report))
+                self._safe_log("Discord report delivered")
+        except (OSError, ValueError) as error:
+            self._safe_log(f"Discord report failed — {error}")
+
+    def report_missed_run(self, reason: str) -> None:
+        """An automatic run didn't start. Leave that in History and on Discord, like a run that went wrong."""
+        self._safe_log(reason)
+        settings = self._settings()
+        now = datetime.now(timezone.utc).isoformat()
+        report = reports.RunReport(
+            app_version=APP_VERSION,
+            started_utc=now,
+            finished_utc=now,
+            total_seconds=0.0,
+            access_mode=settings.access_mode,
+            server_profile=_access_label(settings.access_mode),
+            configured_slot_count=settings.slot_count,
+            slots=[reports.SlotResult(slot, "not_attempted", None, 0.0, detail=reason) for slot in settings.slots],
+            errors=[reason],
+        )
+        with self._lock:
+            self._final_report = self._public_report(report)
+            self._status = "needs_attention"
+        try:
+            reports.save_report(report)
+        except OSError as error:
+            self._safe_log(f"Report could not be saved: {error}")
+        self._send_to_discord(report)
+
+    def window_used(self) -> None:
+        self._window_used = True
 
     def stop_run(self) -> dict[str, object]:
         with self._lock:
@@ -650,6 +682,9 @@ class XynClaimAPI:
         if day1 not in {"hold", "claim"} or busy not in {"wait", "skip"}:
             raise ValueError("Invalid schedule choice")
         def update(old: PlannerSettings) -> PlannerSettings:
+            if enabled and not old.schedule_enabled and old.access_mode != "owner":
+                # A friend's code is never saved, so there'd be nothing to join with.
+                raise ValueError("Automatic runs need your own server. Pick My private server in Settings first")
             settings = replace(old, schedule_enabled=enabled, schedule_offset_minutes=offset,
                                schedule_catch_up=catch_up, schedule_day1=day1, schedule_roblox_busy=busy)
             schedule.sync_task(
@@ -754,7 +789,7 @@ class XynClaimAPI:
     def get_run(self, started_utc: object) -> dict[str, object] | None:
         for record in reversed(self._all_history()):
             if record.get("started_utc") == started_utc:
-                result = dict(record)
+                result = dict(record, problem=reports.what_went_wrong(record.get("errors") or []))
                 result["slots"] = [dict(slot, has_receipt=self._receipt_path(slot.get("receipt_image")) is not None)
                                    for slot in record.get("slots", []) if isinstance(slot, dict)]
                 return result
@@ -1102,6 +1137,7 @@ def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], No
         api.get_schedule,
         api.save_schedule,
         api.get_launch_info,
+        api.window_used,
     )
 
     def closing() -> bool:

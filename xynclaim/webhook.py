@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from xynclaim.reports import what_went_wrong
 
 ALLOWED_WEBHOOK_HOSTS = {"discord.com", "canary.discord.com", "ptb.discord.com"}
 
@@ -54,6 +56,8 @@ def webhook_payload(report: object) -> dict[str, object]:
         1 for slot in slots if getattr(slot, "status", "") in {"failed", "server_code_invalid"}
     )
     failed = max(len(errors), failed_slots)
+    # A file's path has your Windows name in it.
+    problem = re.sub(r"[A-Za-z]:[\\/][^'\"]*", "(a file on this PC)", what_went_wrong(errors))
     color = 0x7EB39A if failed == 0 else 0xC08A8A
     slot_lines: list[str] = []
     for slot in slots[:12]:
@@ -82,6 +86,7 @@ def webhook_payload(report: object) -> dict[str, object]:
                 "description": "Local automation report. Private server codes and screenshots are never included.",
                 "color": color,
                 "fields": [
+                    *([{"name": "What went wrong", "value": problem[:1000], "inline": False}] if problem else []),
                     {"name": "Claimed", "value": str(claimed), "inline": True},
                     {"name": "Global locked", "value": str(locked), "inline": True},
                     {"name": "No daily", "value": str(no_daily), "inline": True},

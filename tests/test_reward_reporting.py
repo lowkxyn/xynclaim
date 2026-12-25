@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 
 from xynclaim import claim_state, errors, reports
-from xynclaim import summary
+from xynclaim import summary, webhook
 from xynclaim import ocr as reward_reader
 from test_core import bare_runner
 
@@ -309,3 +310,24 @@ def test_click_transition_still_refuses_input_when_the_target_never_appears():
     with pytest.raises(errors.UnsafeGameState):
         runner.click_transition(715, 330, "server_menu", 0.8, "slot_select")
     runner.click.assert_called_once()
+
+
+@pytest.mark.parametrize("error, words", [
+    ("Slot 3: RuntimeError: Play didn't become interactive; diagnostic: diagnostic_2026-12-25_slot_3.png",
+     "Slot 3: Play didn't become interactive"),
+    ("RobloxClosed: Roblox closed during the run", "Roblox closed during the run"),
+    ("Slot 3: Post-result navigation failed: FocusLost: You switched away", "Slot 3: Post-result navigation failed: You switched away"),
+    ("Run stopped by user", "Run stopped by user"),
+])
+def test_the_reason_is_told_without_the_technical_part(error, words):
+    assert reports.what_went_wrong([error, "another"]) == words
+    assert reports.what_went_wrong([]) == ""
+
+
+def test_discord_says_why_but_never_names_a_file_on_the_pc():
+    report = SimpleNamespace(slots=[], errors=["OSError: Couldn't save receipt image to 'C:\\Users\\someone\\receipt.png'"])
+    fields = webhook.webhook_payload(report)["embeds"][0]["fields"]
+    assert fields[0]["name"] == "What went wrong"
+    assert "Couldn't save receipt image" in fields[0]["value"] and "someone" not in str(fields)
+    good = webhook.webhook_payload(SimpleNamespace(slots=[], errors=[]))
+    assert "What went wrong" not in str(good)

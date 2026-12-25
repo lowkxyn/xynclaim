@@ -440,7 +440,7 @@
     paused: "Paused",
     stopping: "Stopping…",
     done: `Done: ${runSummary()}`,
-    attention: `Needs attention: ${runSummary()}`,
+    attention: `Needs attention: ${runSummary()}${state.report?.problem ? `. ${state.report.problem}` : ""}`,
     failed: `Failed: ${state.runError || "see the activity log"}`,
   })[run] ?? String(state.status).replaceAll("_", " ");
 
@@ -471,7 +471,7 @@
     let nowText = runText(run);
     if (run === "running" || run === "starting") nowText = state.ticker || `${statusText.charAt(0).toUpperCase()}${statusText.slice(1)}…`;
     if (state.running && state.whatNext) nowText = state.whatNext;
-    $("#nowText").textContent = nowText;
+    $("#nowText").textContent = $("#nowText").title = nowText;
     $("#nowRight").textContent = state.running && position >= 0 ? `${position + 1}/${state.activeSlots.length}` : "";
     for (const id of ["#nowDot", "#sideDot"]) $(id).className = `dot ${RUN_DOTS[run]}`;
     const sideText = run === "running" && position >= 0 ? `Claiming ${position + 1}/${state.activeSlots.length}`
@@ -770,6 +770,7 @@
       type: "button",
       class: `run sub ${state.selectedRun === run.started_utc ? "sel" : ""}`,
       "data-run": run.started_utc,
+      title: run.problem || "",
       onclick: () => selectRun(run.started_utc),
     },
     h("div", {}, h("b", { text: time }), h("small", { text: `${day ? `Day ${day} · ` : ""}${minutes(run.total_seconds)}` })),
@@ -822,7 +823,7 @@
     const day = runDay(run);
     const errors = (run.errors ?? []).length;
     $("#detailTitle").textContent = runLabel(run);
-    $("#detailSub").textContent = `${day ? `Day ${day} · ` : ""}${plural(errors, "error")} · ${minutes(run.total_seconds)}`;
+    $("#detailSub").textContent = `${day ? `Day ${day} · ` : ""}${plural(errors, "error")} · ${minutes(run.total_seconds)}${run.problem ? ` · ${run.problem}` : ""}`;
     const rows = (run.slots ?? []).map((slot) => {
       const verified = slot.status === "claimed_verified" || slot.status === "claimed_global_locked";
       const dotClass = verified ? "" : claimed(slot.status) ? "warn" : slot.status === "held" ? "off" : "bad";
@@ -1370,7 +1371,13 @@
     const launch = await invoke("get_launch_info", undefined, { quiet: true });
     if (launch?.version) $("#appVersion").textContent = `· v${launch.version}`;
     // Scheduled runs start in the background, so show them as the pill.
-    if (launch?.scheduled) setCompact(true);
+    if (launch?.scheduled) {
+      setCompact(true);
+      // It closes itself some time after the run, but not once you've used it.
+      const used = () => invoke("window_used", undefined, { quiet: true });
+      document.addEventListener("pointerdown", used, { once: true });
+      document.addEventListener("keydown", used, { once: true });
+    }
   };
 
   window.addEventListener("beforeunload", () => {
