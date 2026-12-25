@@ -52,14 +52,15 @@ def run_guard(runner, user32, clock, focus_result=True):
     return focus
 
 
-def test_tabbing_out_stops_the_run_and_never_steals_focus():
+def test_tabbing_out_stops_the_run_and_never_steals_focus(monkeypatch):
     clock = FakeClock()
     runner, user32 = focus_runner(lambda: OTHER_APP)
+    monkeypatch.setattr(roblox_window, "who_is_in_front", lambda: "another app")
 
     with pytest.raises(errors.FocusLost, match="switched away from Roblox"):
         run_guard(runner, user32, clock)
     runner.focus_calls.assert_not_called()
-    assert clock.now == 1000.0
+    assert 1.5 <= clock.now - 1000.0 < 1.8  # long enough for a pop-up that goes away by itself
 
 
 def test_stop_request_wins_over_a_tab_out():
@@ -84,11 +85,22 @@ def test_roblox_in_front_passes_the_guard():
 def test_unarmed_runs_keep_pulling_roblox_to_the_front():
     # Setup and cleanup steps still bring Roblox to the front.
     clock = FakeClock()
-    runner, user32 = focus_runner(lambda: OTHER_APP, armed=False)
+    front = iter([OTHER_APP, ROBLOX])
+    runner, user32 = focus_runner(lambda: next(front), armed=False)
 
     focus = run_guard(runner, user32, clock, focus_result=True)
 
     focus.assert_called_once_with(ROBLOX)
+
+
+def test_a_window_that_keeps_coming_back_cannot_hold_up_the_clean_up_for_ever():
+    clock = FakeClock()
+    runner, user32 = focus_runner(lambda: OTHER_APP, armed=False)
+
+    with pytest.raises(errors.FocusLost):
+        run_guard(runner, user32, clock, focus_result=True)
+
+    assert clock.now - 1000.0 < 4.0
 
 
 @pytest.fixture
@@ -147,27 +159,27 @@ def click_input(make_guard):
     return direct
 
 
-def test_click_aims_again_when_a_pause_happened_right_before_the_press():
-    def make_guard(direct):
-        calls = []
-
-        def guard():
-            calls.append(None)
-            # The pre-press check (third call) is where the user tabbed out and came back.
-            if len(calls) == 3:
-                direct.pauses += 1
-        return guard
-
-    direct = click_input(make_guard)
-
-    assert direct._aim.call_count == 2
-    assert direct._send_mouse_events.call_count == 1  # one press, after the second aim
-
-
-def test_click_without_a_pause_aims_once():
+def test_click_presses_once():
     direct = click_input(lambda direct: lambda: None)
     assert direct._aim.call_count == 1
     assert direct._send_mouse_events.call_count == 1
+
+
+def test_nothing_is_pressed_when_another_window_comes_up_between_aiming_and_pressing():
+    runner, user32 = focus_runner(lambda: ROBLOX)
+    runner.input = mouse_keyboard.DirectInput(runner.geometry)
+    runner.input._send_mouse_events = mock.Mock()
+    runner.input._aim = lambda _x, _y: setattr(user32.GetForegroundWindow, "side_effect", lambda: OTHER_APP)
+
+    with mock.patch.object(ctypes, "windll") as windll, mock.patch.object(
+        roblox_window, "client_geometry", return_value=runner.geometry
+    ), mock.patch.object(
+        roblox_window, "process_name_at_screen_point", return_value="RobloxPlayerBeta.exe"
+    ), mock.patch.object(time, "sleep"):
+        windll.user32 = user32
+        assert runner.click(500, 400) is False
+
+    runner.input._send_mouse_events.assert_not_called()
 
 
 def test_manual_and_scheduled_runs_both_stop_when_you_tab_out(tmp_path):

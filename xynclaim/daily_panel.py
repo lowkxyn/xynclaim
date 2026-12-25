@@ -158,29 +158,19 @@ class DailyPanel(Menus):
         sent while the button still offers this same day, so an accepted claim is
         never clicked twice.
         """
-        before = self.screenshot()
-        if not self.detector.matches(before, "daily_rewards")[0]:
-            raise UnsafeGameState(
-                f"Slot {slot}: daily panel disappeared before the Claim input; "
-                "claim state was not advanced"
-            )
-        if validate_source is not None:
-            validate_source(before)
-        start_streak = self.read_streak(before)
-        expected = day if start_streak is None else start_streak + 1
-        button_attempted = False
-
-        def before_button_send() -> None:
-            nonlocal button_attempted
-            button_attempted = True
-
-        self.mark_pending_claim(slot, day)
-        try:
-            self.click(*CLAIM_BUTTON, before_button_send=before_button_send)
-        except (Exception, KeyboardInterrupt):
-            if not button_attempted:
-                claim_state.clear_pending_claim(slot)
-            raise
+        clicked = False
+        while not clicked:
+            before = self.screenshot()
+            if not self.detector.matches(before, "daily_rewards")[0]:
+                raise UnsafeGameState(
+                    f"Slot {slot}: daily panel disappeared before the Claim input; "
+                    "claim state was not advanced"
+                )
+            if validate_source is not None:
+                validate_source(before)
+            start_streak = self.read_streak(before)
+            expected = day if start_streak is None else start_streak + 1
+            clicked = self.first_claim_click(slot, day)
         for attempt in range(2):
             deadline = self.clock() + 5.0
             while self.clock() < deadline:
@@ -189,14 +179,39 @@ class DailyPanel(Menus):
                 streak = self.read_streak(screen)
                 if streak is not None and streak in {expected, expected % 14}:
                     return screen
-            if attempt == 0 and self.read_claim_button(self.screenshot()) == day:
-                self.log(f"Slot {slot}: Claim Day {day} is still offered — clicking it once more")
-                self.click(*CLAIM_BUTTON)
-                continue
-            break
+            if attempt or not self.click_claim_again(slot, day):
+                break
         raise UnsafeGameState(
             f"Slot {slot}: the streak counter never advanced after clicking Claim Day {day}"
         )
+
+    def click_claim_again(self, slot: int, day: int) -> bool:
+        """Click once more if the button still offers this same day. False means it doesn't."""
+        while self.read_claim_button(self.screenshot()) == day:
+            self.log(f"Slot {slot}: Claim Day {day} is still offered — clicking it once more")
+            if self.click(*CLAIM_BUTTON):
+                return True
+        return False
+
+    def first_claim_click(self, slot: int, day: int) -> bool:
+        """Write down that this claim is about to happen, then click. The note goes again if nothing
+        was pressed. False means nothing was, like click."""
+        button_attempted = False
+
+        def before_button_send() -> None:
+            nonlocal button_attempted
+            button_attempted = True
+
+        self.mark_pending_claim(slot, day)
+        try:
+            clicked = self.click(*CLAIM_BUTTON, before_button_send=before_button_send)
+        except (Exception, KeyboardInterrupt):
+            if not button_attempted:
+                claim_state.clear_pending_claim(slot)
+            raise
+        if not clicked:
+            claim_state.clear_pending_claim(slot)
+        return clicked
 
     def read_receipt_rewards(
         self, screen: np.ndarray

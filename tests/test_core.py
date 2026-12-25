@@ -64,9 +64,15 @@ def bare_runner(**attrs):
         _audio_com=None,
         _original_priority=None,
         _graphics_restore_level=None,
+        _graphics_at_lowest=False,
         _display_awake=False,
         _focus_stop_armed=False,
+        _tidying_up=False,
         _paused_seconds=0.0,
+        _clock_stopped_at=None,
+        in_the_app=False,
+        make_room=lambda roblox: None,
+        roblox_handle=None,
     ) | attrs
     everything["detector"].matches.return_value = (False, 0.0)
     for name, value in everything.items():
@@ -394,7 +400,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.open_slot_select = mock.MagicMock()
         runner.click_transition = mock.MagicMock()
         runner.click = mock.MagicMock()
-        runner.require_focus = mock.MagicMock()
+        runner.roblox_in_front = mock.MagicMock(return_value=True)
         runner.input = mock.MagicMock()
         runner.detector = mock.MagicMock()
         runner.detector.matches.return_value = (False, 0.0)
@@ -427,7 +433,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
                 runner.click_transition = mock.MagicMock()
                 runner.click_until_gone = mock.MagicMock()
                 runner.click = mock.MagicMock()
-                runner.require_focus = mock.MagicMock()
+                runner.roblox_in_front = mock.MagicMock(return_value=True)
                 runner.input = mock.MagicMock()
                 runner.input.replace_text.side_effect = failure
                 runner.detector.matches.return_value = (True, 1.0)
@@ -446,18 +452,15 @@ class JoinCodeRejectionTests(unittest.TestCase):
             capture=mock.MagicMock(),
             _shared_code_may_be_visible=True,
         )
-        runner.process_running = mock.MagicMock(return_value=True)
-        runner.input = mock.MagicMock()
-        runner.require_focus = mock.MagicMock()
-        runner.click = mock.MagicMock()
+        runner.screenshot = mock.MagicMock(return_value="screen")
+        runner.click = mock.MagicMock(return_value=True)
+        runner.type_over = mock.MagicMock(return_value=True)
         runner.detector.matches.return_value = (True, 0.99)
-        with mock.patch.object(roblox_window, "focus_roblox", return_value=True), mock.patch.object(
-            roblox_window, "client_geometry", return_value=geometry
-        ):
-            runner.clear_visible_shared_code()
 
-        runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD, cleanup=True)
-        runner.input.replace_text.assert_called_once_with("", runner.require_focus)
+        runner.clear_visible_shared_code()
+
+        runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD)
+        runner.type_over.assert_called_once_with("")
         self.assertFalse(runner._shared_code_may_be_visible)
 
     def test_owner_mode_rejection_message_differs_from_shared_mode(self):
@@ -476,7 +479,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
     def test_click_refuses_a_point_obstructed_by_another_window(self):
         geometry = roblox_window.RobloxGeometry(123, 10, 20, 1920, 1080)
         runner = bare_runner(geometry=geometry)
-        runner.require_focus = mock.MagicMock()
+        runner.roblox_in_front = mock.MagicMock(return_value=True)
         runner.input = mock.MagicMock()
 
         with mock.patch.object(
@@ -490,7 +493,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
     def test_click_accepts_an_unobstructed_roblox_point(self):
         geometry = roblox_window.RobloxGeometry(123, 10, 20, 1920, 1080)
         runner = bare_runner(geometry=geometry)
-        runner.require_focus = mock.MagicMock()
+        runner.roblox_in_front = mock.MagicMock(return_value=True)
         runner.input = mock.MagicMock()
 
         with mock.patch.object(
@@ -515,8 +518,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.click = mock.MagicMock()
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock()
-        runner.require_focus = mock.MagicMock()
-        runner.input = mock.MagicMock()
+        runner.type_over = mock.MagicMock(return_value=True)
 
         with mock.patch.object(time, "sleep"):
             runner.open_private_slot(3)
@@ -534,7 +536,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
             runner.click.call_args_list,
             [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)],
         )
-        runner.input.replace_text.assert_called_once_with("FriendCode", runner.normal_input_guard)
+        runner.type_over.assert_called_once_with("FriendCode")
         runner.tap.assert_not_called()
         runner.wait_until_gone.assert_called_once_with("private_panel", 15.0)
         runner.click_until_gone.assert_not_called()
@@ -579,8 +581,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.detector.matches.return_value = (True, 0.9)
         runner.click_transition = mock.MagicMock()
         runner.click = mock.MagicMock()
-        runner.require_focus = mock.MagicMock()
-        runner.input = mock.MagicMock()
+        runner.type_over = mock.MagicMock(return_value=True)
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("not accepted"))
         runner.save_diagnostic = mock.MagicMock(return_value=Path("join.png"))
@@ -592,10 +593,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         self.assertNotIn(secret, str(context.exception))
         self.assertNotIn(secret, "\n".join(logged))
-        self.assertEqual(
-            runner.input.replace_text.call_args_list,
-            [mock.call(secret, runner.normal_input_guard), mock.call("", runner.require_focus)],
-        )
+        self.assertEqual(runner.type_over.call_args_list, [mock.call(secret), mock.call("")])
         runner.tap.assert_not_called()
         self.assertEqual(runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0)] * 2)
         field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
@@ -1065,6 +1063,7 @@ class SafeNavigationTests(unittest.TestCase):
         def send_claim(*_args, before_button_send):
             before_button_send()
             events.append("click")
+            return True
 
         runner.click = mock.MagicMock(side_effect=send_claim)
         with mock.patch.object(time, "sleep"):
@@ -1152,7 +1151,7 @@ class DirectInputClickTests(unittest.TestCase):
         direct_input.user32.SetCursorPos.assert_called_once_with(-960, 540)
         self.assertEqual(direct_input.user32.SendInput.call_count, 5)
         legacy_click.assert_not_called()
-        self.assertEqual(focus_guard.call_count, 4)
+        self.assertEqual(focus_guard.call_count, 2)  # before moving the mouse, and right before the press
 
     def test_click_rejects_partial_sendinput(self):
         geometry = roblox_window.RobloxGeometry(hwnd=123, left=0, top=0, width=1920, height=1080)

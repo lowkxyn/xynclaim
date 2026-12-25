@@ -113,6 +113,7 @@ class XynClaimAPI:
         self._hotkey_lock = threading.Lock()
         self._hotkey_start_requested = False
         self._status_before_pause: str | None = None
+        self._minimized_for_run = False
 
     def _settings(self) -> PlannerSettings:
         return load_settings(self.settings_path)
@@ -289,19 +290,26 @@ class XynClaimAPI:
         requested, self._hotkey_start_requested = self._hotkey_start_requested, False
         return requested
 
-    def _clear_run_display(self, run_display: str) -> int | None:
-        """Move this window off the display Roblox will use.
+    @staticmethod
+    def _own_window() -> int:
+        """This app's window, or 0. A folder called XynClaim has the same title, so check whose it is."""
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowExW(None, None, None, APP_NAME)
+        while hwnd:
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == os.getpid():
+                return hwnd
+            hwnd = user32.FindWindowExW(None, hwnd, None, APP_NAME)
+        return 0
+
+    def _clear_run_display(self, run_display: str) -> None:
+        """Move this window off the display Roblox will use, before a run starts.
 
         Any window over a Roblox click point makes the run stop (seen on a real run 30 Sep).
-        Moves to another display when there is one, otherwise minimizes. Returns the handle
-        when it minimized, so the run can bring the window back afterwards.
         """
-        user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, APP_NAME)
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if not hwnd or owner.value != os.getpid():
-            return None
+        if not self._own_window():
+            return
         displays = window_size.list_displays()
         roblox = roblox_window.find_roblox_window()
         if run_display == "current" and roblox is not None:
@@ -311,17 +319,29 @@ class XynClaimAPI:
         else:
             # "current" with Roblox not open yet: it launches on the primary display.
             target = next(display for display in displays if display.is_primary)
+        self._move_off(target)
+
+    def _make_room(self, roblox: int) -> None:
+        """The same during a run, for the Roblox window the run is using."""
+        self._move_off(window_size.display_for_window(roblox))
+
+    def _move_off(self, target: window_size.DisplayInfo) -> None:
+        """Go to another display if there is one, otherwise minimize until the run ends."""
+        user32 = ctypes.windll.user32
+        hwnd = self._own_window()
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         overlaps = (rect.left < target.left + target.width and rect.right > target.left
                     and rect.top < target.top + target.height and rect.bottom > target.top)
-        if not overlaps:
-            return None
-        other = next((display for display in displays if display.device != target.device), None)
+        if not hwnd or not overlaps:
+            return
+        other = next((display for display in window_size.list_displays() if display.device != target.device), None)
         if other is None:
-            self._safe_log("Minimized XynClaim so it can't cover Roblox; it comes back when the run ends")
+            if not self._minimized_for_run:
+                self._safe_log("Minimized XynClaim so it can't cover Roblox; it comes back when the run ends")
+            self._minimized_for_run = True
             user32.ShowWindow(hwnd, SW_MINIMIZE)
-            return hwnd
+            return
         if user32.IsZoomed(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
             self._maximized = False
@@ -332,7 +352,18 @@ class XynClaimAPI:
                             other.work_top + (other.work_height - height) // 2,
                             width, height, SWP_NOZORDER | SWP_NOACTIVATE)
         self._safe_log("Moved XynClaim to another display so it can't cover Roblox")
-        return None
+
+    def _bring_window_back(self) -> None:
+        """Undo the minimizing _move_off did, unless you already have."""
+        hwnd = self._own_window()
+        if self._minimized_for_run and hwnd and ctypes.windll.user32.IsIconic(hwnd):
+            # pywebview's restore runs on the UI thread and wakes WebView2; a raw
+            # ShowWindow from this thread brings back the frame but leaves it blank white.
+            if self._window is not None:
+                self._window.restore()
+            else:
+                ctypes.windll.user32.ShowWindow(hwnd, SW_RESTORE)
+        self._minimized_for_run = False
 
     @staticmethod
     def _monitor_options() -> list[dict[str, object]]:
@@ -433,9 +464,8 @@ class XynClaimAPI:
 
         def work() -> None:
             nonlocal shared_code
-            minimized_hwnd = None
             try:
-                minimized_hwnd = self._clear_run_display(run_display)
+                self._clear_run_display(run_display)
                 runner = engine.DBOGRunner(
                     due_slots,
                     lambda message: self._safe_log(message, shared_code),
@@ -455,6 +485,7 @@ class XynClaimAPI:
                         for slot in due_slots
                     },
                     sequence_align_targets=settings.sequence_align_targets,
+                    make_room=self._make_room,
                 )
                 with self._lock:
                     self._runner = runner
@@ -480,13 +511,7 @@ class XynClaimAPI:
                 self._safe_log(f"RUN FAILED — {message}", shared_code)
             finally:
                 shared_code = ""
-                if minimized_hwnd:
-                    # pywebview's restore runs on the UI thread and wakes WebView2; a raw
-                    # ShowWindow from this thread brings back the frame but leaves it blank white.
-                    if self._window is not None:
-                        self._window.restore()
-                    else:
-                        ctypes.windll.user32.ShowWindow(minimized_hwnd, SW_RESTORE)
+                self._bring_window_back()
                 with self._lock:
                     if self._final_report is not None:
                         self._elapsed_seconds = float(self._final_report["total_seconds"])

@@ -80,7 +80,8 @@ class Menus(GameScreen):
                 else:
                     time.sleep(POLL_INTERVAL)
                 continue
-            self.click(*PLAY_BUTTON)
+            if not self.click(*PLAY_BUTTON):
+                continue
             attempts += 1
             remaining = deadline - self.clock()
             if remaining <= 0:
@@ -130,25 +131,21 @@ class Menus(GameScreen):
         )
         time.sleep(0.5)
 
-        # DBOG pre-fills the owner's code; Join Server joins it. Generate is never
-        # clicked: it would replace the code.
-        self.click(*PRIVATE_CODE_FIELD)
-        self.normal_input_guard()
-        if self.access_mode == "shared":
-            self.log(f"Slot {slot}: entering shared server code (value hidden)")
-            # Set this before typing because a focus/stop/input failure can occur
-            # after only part of the value reaches the visible field.
-            self._shared_code_may_be_visible = True
-            self.input.replace_text(self.server_code, self.normal_input_guard)
+        while not self.fill_in_server_code(slot):
+            self.wait_for("private_panel", 8.0)
         try:
-            for attempt in range(2):
+            attempt = 0
+            while True:
                 time.sleep(0.4)
-                self.click(*PRIVATE_JOIN_BUTTON)
+                if not self.click(*PRIVATE_JOIN_BUTTON):
+                    self.wait_for("private_panel", 8.0)
+                    continue
+                attempt += 1
                 try:
                     self.wait_until_gone("private_panel", 15.0)
                     break
                 except TimeoutError:
-                    if attempt:
+                    if attempt == 2:
                         raise
                     self.log("Private server join needs a second Join Server click — retrying once")
                     self.click(*PRIVATE_CODE_FIELD)
@@ -163,9 +160,7 @@ class Menus(GameScreen):
                     "private-network access, or typed incorrectly."
                 )
                 try:
-                    self.click(*PRIVATE_CODE_FIELD)
-                    self.input.replace_text("", self.require_focus)
-                    self._shared_code_may_be_visible = False
+                    self.empty_code_field()
                 except Exception:
                     pass
             else:
@@ -175,31 +170,37 @@ class Menus(GameScreen):
                 )
             raise JoinCodeRejected(f"{message} Diagnostic: {diagnostic.name}") from error
 
-    def clear_visible_shared_code(self) -> None:
-        if not self._shared_code_may_be_visible:
-            return
-        if (
-            self.access_mode != "shared"
-            or self.geometry is None
-            or self.capture is None
-            or not self.process_running()
-        ):
-            raise RuntimeError("shared-code field cleanup could not inspect Roblox")
-        if not roblox_window.focus_roblox(self.geometry.hwnd):
-            raise RuntimeError("shared-code field cleanup could not focus Roblox")
-        current = roblox_window.client_geometry(self.geometry.hwnd)
-        if current != self.geometry:
-            raise RuntimeError("shared-code field cleanup found changed Roblox geometry")
-        screen = self.capture.grab()
-        private_panel, _ = self.detector.matches(screen, "private_panel")
-        if not private_panel:
+    def fill_in_server_code(self, slot: int) -> bool:
+        """Click the code field and, for a friend's server, type their code. False means start over,
+        like click.
+
+        DBOG fills in the owner's own code. Generate is never clicked: it would replace that code.
+        """
+        if not self.click(*PRIVATE_CODE_FIELD):
+            return False
+        if self.access_mode != "shared":
+            return True
+        self.log(f"Slot {slot}: entering shared server code (value hidden)")
+        # Set before typing, because it can be cut short with half the code on screen.
+        self._shared_code_may_be_visible = True
+        return self.type_over(self.server_code)
+
+    def empty_code_field(self) -> None:
+        if self.click(*PRIVATE_CODE_FIELD) and self.type_over(""):
             self._shared_code_may_be_visible = False
-            self.log("No shared-code field remained visible during cleanup")
-            return
-        self.click(*PRIVATE_CODE_FIELD, cleanup=True)
-        self.input.replace_text("", self.require_focus)
-        self._shared_code_may_be_visible = False
-        self.log("Cleared the shared-code field during cleanup")
+
+    def clear_visible_shared_code(self) -> None:
+        """Don't leave a friend's code on screen when the run ends."""
+        for _ in range(3):
+            if not self.detector.matches(self.screenshot(), "private_panel")[0]:
+                self._shared_code_may_be_visible = False
+                self.log("No shared-code field remained visible during cleanup")
+                return
+            self.empty_code_field()
+            if not self._shared_code_may_be_visible:
+                self.log("Cleared the shared-code field during cleanup")
+                return
+        raise RuntimeError("another window kept coming to the front")
 
     def open_public_fallback(self, slot: int) -> None:
         self.log(
@@ -214,9 +215,10 @@ class Menus(GameScreen):
         if daily_open:
             self.click_until_gone(*DAILY_BACK_BUTTON, "daily_rewards", 5.0)
             screen = self.screenshot()
-        menu_open, _ = self.detector.matches(screen, "game_menu")
-        if not menu_open:
-            self.tap("m")
+        while not self.detector.matches(screen, "game_menu")[0]:
+            if self.tap("m"):
+                break
+            screen = self.screenshot()
         self.wait_for("game_menu", 5.0)
 
     def return_to_main_menu(self) -> None:

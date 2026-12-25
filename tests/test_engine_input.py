@@ -23,7 +23,7 @@ def test_stopped_normal_input_is_never_dispatched(method, args):
 @pytest.mark.parametrize("ambiguous", [False, True])
 def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engine_files, monkeypatch, fake_clock, ambiguous):
     claim_state.update_claim_state(1, 4)
-    runner = bare_runner(stop_event=threading.Event(), geometry=None, input=mock.Mock())
+    runner = bare_runner(geometry=roblox_window.RobloxGeometry(100, 0, 0, 1920, 1080), input=mock.Mock())
     runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.open_private_slot = mock.Mock()
     runner.wait_for_daily_or_world = mock.Mock(return_value=("daily", "daily"))
@@ -33,7 +33,8 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
     runner.read_streak = mock.Mock(return_value=4)
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
-    runner.require_focus = mock.Mock()
+    runner.roblox_in_front = mock.Mock(return_value=True)
+    monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
     def click(_x, _y, _guard, before_button_send=None):
         if ambiguous and before_button_send is not None:
@@ -80,13 +81,12 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
     assert not any(flag & controls.MOUSEEVENTF_LEFTDOWN for flag in flags)
 
 
-def test_cleanup_click_remains_available_after_stop(run_environment, monkeypatch):
-    runner = run_environment()
+def test_clicks_still_work_after_stop_while_putting_the_pc_back(run_environment, monkeypatch):
+    runner = run_environment(_tidying_up=True)
     runner.stop_event.set()
-    runner.require_focus = mock.Mock()
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
-    runner.click(*menus.PRIVATE_CODE_FIELD, cleanup=True)
+    assert runner.click(*menus.PRIVATE_CODE_FIELD)
 
     runner.input.click.assert_called_once()
     runner.input.click.call_args.args[2]()
@@ -155,7 +155,7 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
     runner.read_streak = mock.Mock(return_value=4)
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
-    runner.click = mock.Mock(side_effect=lambda *_args, **kwargs: kwargs["before_button_send"]())
+    runner.click = mock.Mock(side_effect=lambda *_args, **kwargs: kwargs["before_button_send"]() or True)
     with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.process_slot(1)
 
@@ -177,6 +177,7 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
     def send_claim(*_args, before_button_send):
         before_button_send()
         runner.screenshot.return_value = "claimed panel"
+        return True
 
     runner.click = mock.Mock(side_effect=send_claim)
 
@@ -200,6 +201,7 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
     def send(*_args, before_button_send=None):
         if before_button_send is not None:
             before_button_send()
+        return True
 
     runner.click = mock.Mock(side_effect=send)
 

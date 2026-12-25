@@ -55,9 +55,6 @@ class DirectInput:
     Input._anonymous_ = ("union",)
     Input._fields_ = [("type", ctypes.c_ulong), ("union", InputUnion)]
 
-    # Bumped by the runner after each focus pause.
-    pauses = 0
-
     def __init__(self, geometry: RobloxGeometry | None = None) -> None:
         pydirectinput.PAUSE = 0.1
         self.user32 = ctypes.windll.user32
@@ -141,25 +138,15 @@ class DirectInput:
         self, x: int, y: int, focus_guard: Callable[[], None],
         before_button_send: Callable[[], None] | None = None,
     ) -> None:
-        focus_guard()
         if self.geometry is None:
             raise FocusLost("Roblox couldn't be focused for input")
-        already_in_front = ctypes.windll.user32.GetForegroundWindow() == self.geometry.hwnd
-        if not roblox_window.focus_roblox(self.geometry.hwnd):
-            raise FocusLost("Roblox couldn't be focused for input")
-        # A window that just came to the front drops the first click for a moment.
-        time.sleep(0.1 if already_in_front else 0.4)
+        time.sleep(0.1)
+        geometry = roblox_window.client_geometry(self.geometry.hwnd)
         focus_guard()
-        if roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
+        if geometry != self.geometry:
             raise RuntimeError("Roblox client geometry changed before input")
-
-        while True:
-            pauses = self.pauses
-            self._aim(x, y)
-            focus_guard()
-            # A focus pause let the user move the mouse, so aim again before pressing.
-            if self.pauses == pauses:
-                break
+        self._aim(x, y)
+        focus_guard()
         if before_button_send is not None:
             before_button_send()
         try:
@@ -179,7 +166,6 @@ class DirectInput:
             except Exception:
                 pass
             raise
-        focus_guard()
 
     def _aim(self, x: int, y: int) -> None:
         absolute_x, absolute_y = self._absolute_point(x, y)

@@ -29,10 +29,13 @@ from types import SimpleNamespace
 
 import numpy as np
 
-ROBLOX, XYNCLAIM, OTHER_APP = 500, 700, 900  # window handles
-PROCESS_NAMES = {4242: "RobloxPlayerBeta.exe", 5151: "XynClaim.exe", 6060: "Notepad.exe"}
-WINDOW_PROCESS = {ROBLOX: 4242, XYNCLAIM: 5151, OTHER_APP: 6060}
+ROBLOX, XYNCLAIM, OTHER_APP, TASKBAR = 500, 700, 900, 300  # window handles
+PROCESS_NAMES = {4242: "RobloxPlayerBeta.exe", os.getpid(): "XynClaim.exe", 6060: "Notepad.exe", 7070: "explorer.exe"}
+WINDOW_PROCESS = {ROBLOX: 4242, XYNCLAIM: os.getpid(), OTHER_APP: 6060, TASKBAR: 7070}
+WINDOW_CLASS = {ROBLOX: "WINDOWSCLIENT", XYNCLAIM: "WindowsForms10", OTHER_APP: "Notepad", TASKBAR: "Shell_TrayWnd"}
+MINIMIZED = (-32000, -32000, 160, 28)  # where Windows puts a minimized window
 FRAME = (16, 39)  # window border and title bar, in pixels
+DEAF_SECONDS = 0.3  # Roblox ignores clicks this long after coming to the front
 
 # What the app recognises on each screen, named after its ANCHORS.
 SCREENS = {
@@ -64,6 +67,10 @@ class Slot:
     missing: bool = False  # not bought, or no character in it
     join_refusals: int = 0  # how many private joins leave the panel open
     panel_delay: float = 2.0  # seconds from world to panel
+
+
+class Stuck(BaseException):
+    """The app would never finish. Not an Exception, so the app can't catch it and carry on."""
 
 
 @dataclass
@@ -149,6 +156,33 @@ class User32(WindowsCalls):
         point._obj.y += top
         return 1
 
+    def GetClassNameW(self, hwnd, name, _size):
+        name.value = WINDOW_CLASS.get(hwnd, "")
+        return len(name.value)
+
+    def GetLastInputInfo(self, info):
+        info._obj.dwTime = int(self.game.last_touched * 1000)
+        return 1
+
+    def FindWindowExW(self, _parent, after, _class, title):
+        return XYNCLAIM if title == "XynClaim" and not after and XYNCLAIM in self.game.windows else 0
+
+    def IsZoomed(self, _hwnd):
+        return 0
+
+    def IsIconic(self, hwnd):
+        return int(hwnd in self.game.minimized)
+
+    def IsWindow(self, hwnd):
+        return int(hwnd in self.game.windows)
+
+    def ShowWindow(self, hwnd, how):
+        if how == 6:
+            self.game.minimize(hwnd)
+        elif how == 9 and hwnd in self.game.minimized:
+            self.game.windows[hwnd] = self.game.minimized.pop(hwnd)
+        return 1
+
     def WindowFromPoint(self, point):
         return self.game.window_at(point.x, point.y)
 
@@ -209,13 +243,16 @@ class User32(WindowsCalls):
     def _nothing(self, *_args):
         return 1
 
-    AllowSetForegroundWindow = ShowWindow = AttachThreadInput = BringWindowToTop = _nothing
+    AllowSetForegroundWindow = AttachThreadInput = BringWindowToTop = _nothing
     SetActiveWindow = SetFocus = SetThreadDesktop = keybd_event = mouse_event = _nothing
 
 
 class Kernel32(WindowsCalls):
     def GetCurrentThreadId(self):
         return 1
+
+    def GetTickCount(self):
+        return int(self.game.now * 1000)
 
     def OpenProcess(self, _access, _inherit, pid):
         pid = getattr(pid, "value", pid)
@@ -278,13 +315,19 @@ class FakeGame:
         self.slot = None  # the slot being previewed or played
         self.selected = None
         self.typed = ""
+        self.ctrl_down = False
+        self.all_selected = False  # Ctrl+A: the next letter replaces everything
         self.cursor = (0, 0)
         self.toast_until = 0.0
         self.button = "claim"
         self.windows = {XYNCLAIM: (1400, 900, 900, 500)}
         self.roblox_rect = (100, 80, 1296, 759) if window in displays else window
         self.displays = displays
+        self.minimized = {}  # window -> where it was
+        self.on_top = set()  # windows that stay above the one in front
         self.foreground = XYNCLAIM
+        self.front_since = 0.0  # when Roblox last came to the front
+        self.last_touched = self.now  # when the player last used the mouse or keyboard
         self.focus_allowed = True
         self.closes_politely = True
         self.another_run = False
@@ -297,6 +340,7 @@ class FakeGame:
         self.order = 0
         self.shots = deque(maxlen=12)  # the app only looks back a few pictures
         self.grabs = 0
+        self.grabs_this_moment = 0  # pictures since time last moved
         self.sleeps = 0
         self.on_grab = {}  # screenshot number -> action
         self.trace = []
@@ -304,6 +348,7 @@ class FakeGame:
         self.forbidden = []  # clicks that cost Robux or change the player's server
         self.elsewhere = []  # clicks and keys that landed outside Roblox
         self.claims = []  # accepted claims, as (slot, day)
+        self.codes = []  # what was in the code field at each Join
         self.lines = []
         self._saved = []
         if running:
@@ -322,6 +367,9 @@ class FakeGame:
 
     def sleep(self, seconds):
         self.sleeps += 1
+        self.grabs_this_moment = 0
+        if self.now > 1000.0 + 6 * 3600:
+            raise Stuck("the run has gone on for six hours")
         until = self.now + max(0.0, seconds)
         while self.queue and min(self.queue)[:2] <= (until, float("inf")):
             event = min(self.queue, key=lambda item: item[:2])
@@ -362,10 +410,45 @@ class FakeGame:
     def switch_to(self, hwnd):
         if self.foreground != hwnd:
             self.foreground = hwnd
+            self.front_since = self.now
             self.note("front window", PROCESS_NAMES[WINDOW_PROCESS[hwnd]])
 
+    def player_opens(self, hwnd, for_seconds=0.0):
+        """The player clicks a window, and keeps using it for a while."""
+        self.windows.setdefault(hwnd, (0, 0, 2560, 1440))
+        if hwnd in self.minimized:
+            self.windows[hwnd] = self.minimized.pop(hwnd)
+        self.switch_to(hwnd)
+        self.last_touched = self.now
+        for second in range(1, int(for_seconds) + 1):
+            self.after(second, lambda: setattr(self, "last_touched", self.now))
+
+    def pops_up(self, seconds):
+        """Another program's window takes the front for a moment, then closes itself."""
+        behind = self.foreground
+        self.windows[OTHER_APP] = (600, 300, 900, 600)
+        self.switch_to(OTHER_APP)
+
+        def close():
+            self.windows.pop(OTHER_APP, None)
+            if self.foreground == OTHER_APP:
+                self.switch_to(behind)
+
+        self.after(seconds, close)
+
+    def minimize(self, hwnd):
+        if hwnd in self.windows and hwnd not in self.minimized:
+            self.minimized[hwnd] = self.windows[hwnd]
+            self.windows[hwnd] = MINIMIZED
+            if self.foreground == hwnd:
+                self.foreground = 0  # the desktop, if nothing else is open
+                for other in self.windows:
+                    if other not in self.minimized:
+                        self.switch_to(other)
+                        break
+
     def window_at(self, x, y):
-        for hwnd in [self.foreground, *self.windows]:
+        for hwnd in [*self.on_top, self.foreground, *self.windows]:
             if hwnd in self.windows and inside(self.windows[hwnd], x, y):
                 return hwnd
         return 0
@@ -429,6 +512,9 @@ class FakeGame:
 
     def grab(self, _area=None):
         self.grabs += 1
+        self.grabs_this_moment += 1
+        if self.grabs_this_moment > 50:
+            raise Stuck("the app keeps looking without ever waiting")
         action = self.on_grab.pop(self.grabs, None)
         if action:
             action()
@@ -465,6 +551,9 @@ class FakeGame:
             return
         left, top, width, height = self.client(ROBLOX)
         x, y = round((x - left) * 1920 / width), round((y - top) * 1080 / height)
+        if self.now - self.front_since < DEAF_SECONDS:
+            self.note("click too early", [self.screen, x, y])
+            return
         self.note("click", [self.screen, x, y])
         react = getattr(self, f"_click_{self.screen}", None)
         if react is None or react(x, y) is False:
@@ -474,11 +563,19 @@ class FakeGame:
         if self.foreground != ROBLOX:
             self.elsewhere.append(("key", character))
         elif self.screen == "private_panel":
-            self.typed += character
+            self.typed = character if self.all_selected else self.typed + character
+            self.all_selected = False
         self.note("typed", character)
+
+    def key_up(self, key):
+        if key == "ctrl":
+            self.ctrl_down = False
+        return True
 
     def key_down(self, key):
         self.note("key", key)
+        if key == "ctrl":
+            self.ctrl_down = True
         if key in {"ctrl", "shift"}:
             return True
         if self.foreground != ROBLOX:
@@ -495,6 +592,8 @@ class FakeGame:
             self.show("game_menu", 0.3)
         elif key == "m" and self.screen in {"game_menu", "travel_menu"}:
             self.show("world", 0.3)
+        elif key == "a" and self.ctrl_down:
+            self.all_selected = True
         elif key == "backspace":
             self.typed = ""
         return True
@@ -535,6 +634,7 @@ class FakeGame:
     def _click_private_panel(self, x, y):
         slot = self.slots[self.slot]
         if inside((480, 660, 306, 52), x, y):  # Join Server
+            self.codes.append(self.typed)
             if slot.join_refusals:
                 slot.join_refusals -= 1
                 return True
@@ -634,7 +734,7 @@ class FakeGame:
             ),
             "datetime": GameDatetime,
             "pydirectinput": SimpleNamespace(
-                PAUSE=0, keyDown=self.key_down, keyUp=lambda key: True, press=self.key_down
+                PAUSE=0, keyDown=self.key_down, keyUp=self.key_up, press=self.key_down
             ),
             "mss": SimpleNamespace(mss=lambda: SimpleNamespace(grab=self.grab, close=lambda: None)),
             "subprocess": SimpleNamespace(run=self.run_command, CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW),

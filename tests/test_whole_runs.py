@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from fake_game import OTHER_APP, ROBLOX, FakeGame, Slot
-from xynclaim import engine
+from fake_game import OTHER_APP, ROBLOX, TASKBAR, XYNCLAIM, FakeGame, Slot
+from xynclaim import bridge, engine
 
 
 @pytest.fixture
@@ -29,6 +29,19 @@ def play(tmp_path):
 
 def outcomes(report):
     return {result.slot: result.status for result in report.slots}
+
+
+def input_sent(game, start=0.0, end=float("inf")):
+    """Every click and key between two moments, wherever it went."""
+    kinds = {"click", "click too early", "click outside Roblox", "key", "typed"}
+    return [entry for entry in game.trace if entry[1] in kinds and start < entry[0] < end]
+
+
+def went_perfectly(game, report):
+    assert game.claims == [(1, 4), (2, 1)]
+    assert report.errors == []
+    assert not game.elsewhere and not game.forbidden
+    assert not [entry for entry in game.trace if entry[1] == "click too early"]
 
 
 def test_a_fresh_launch_claims_what_is_due_and_leaves_the_game_on_the_main_menu(play):
@@ -87,9 +100,179 @@ def test_stopping_at_any_moment_never_claims_twice_or_loses_a_claim(play, tmp_pa
         assert record.get("claimed_day") == day or record["pending_claim"]["day"] == day
 
 
-def test_roblox_closing_part_way_ends_the_run_without_hanging(play):
+def test_roblox_closing_part_way_ends_the_run_and_says_so(play):
     game, report = play({1: Slot(streak=3), 2: Slot()}, setup=lambda game, _runner: game.at(60, game.close_roblox))
 
     assert ROBLOX not in game.windows
-    assert report.errors
+    assert "Roblox closed during the run" in report.errors[0]
     assert outcomes(report) == {1: "failed", 2: "not_attempted"}
+
+
+# Another window in front
+
+
+@pytest.mark.parametrize("moment", range(20, 175, 5))
+def test_opening_xynclaim_mid_run_only_makes_the_run_wait(play, moment):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        setup=lambda game, _runner: game.at(moment, lambda: game.player_opens(XYNCLAIM)))
+
+    went_perfectly(game, report)
+    assert not input_sent(game, moment, moment + 10)
+
+
+def test_the_run_waits_for_as_long_as_you_use_xynclaim(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        setup=lambda game, _runner: game.at(100, lambda: game.player_opens(XYNCLAIM, for_seconds=400)))
+
+    went_perfectly(game, report)
+    assert not input_sent(game, 100, 510)
+    assert report.total_seconds < 300  # the time you spent there doesn't count, so nothing timed out
+
+
+def test_clicking_back_into_roblox_carries_on_at_once(play):
+    def look_quickly(game, _runner):
+        game.at(100, lambda: game.player_opens(XYNCLAIM, for_seconds=3))
+        game.at(103, lambda: game.player_opens(ROBLOX))
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=look_quickly)
+
+    went_perfectly(game, report)
+    assert input_sent(game, 103, 109)
+
+
+def test_a_minimized_roblox_is_brought_back(play):
+    def minimize(game, _runner):
+        game.at(100, lambda: [game.minimize(ROBLOX), game.player_opens(XYNCLAIM)])
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=minimize)
+
+    went_perfectly(game, report)
+
+
+@pytest.mark.parametrize("moment", range(20, 175, 5))
+def test_a_pop_up_that_goes_away_by_itself_does_not_end_the_run(play, moment):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        setup=lambda game, _runner: game.at(moment, lambda: game.pops_up(1.0)))
+
+    went_perfectly(game, report)
+
+
+@pytest.mark.parametrize("seconds, finishes", [(5, True), (12, False)])
+def test_the_taskbar_is_only_on_the_way_to_another_window(play, seconds, finishes):
+    def by_the_taskbar(game, _runner):
+        game.at(100, lambda: game.player_opens(TASKBAR))
+        game.at(100 + seconds, lambda: game.player_opens(XYNCLAIM))
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=by_the_taskbar)
+
+    assert (report.errors == []) is finishes
+    assert not game.elsewhere
+
+
+def test_roblox_that_will_not_come_back_ends_the_run(play):
+    def stuck(game, _runner):
+        game.at(100, lambda: [game.player_opens(XYNCLAIM), setattr(game, "focus_allowed", False)])
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=stuck)
+
+    assert "Roblox didn't come back to the front" in report.errors[0]
+    assert not game.elsewhere
+
+
+@pytest.mark.parametrize("letters", range(1, 8))
+def test_a_friends_code_that_was_cut_short_is_typed_again_in_full(play, letters):
+    def pop_up_while_typing(game, _runner):
+        real = game.type_character
+
+        def type_character(character):
+            real(character)
+            if sum(kind == "typed" for _when, kind, _detail in game.trace) == letters:
+                game.pops_up(1.0)
+
+        game.type_character = type_character
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=pop_up_while_typing,
+                        access_mode="shared", server_code="Ab-12_z")
+
+    went_perfectly(game, report)
+    assert game.codes == ["Ab-12_z", "Ab-12_z"]
+
+
+def test_a_pop_up_during_the_second_claim_click_does_not_lock_the_slot(play):
+    def pop_up_right_after_that_line(game, runner):
+        real, popped_up = game.log, []
+
+        def log(message):
+            real(message)
+            if "clicking it once more" in message and not popped_up:
+                popped_up.append(True)
+                game.after(0.05, lambda: game.pops_up(0.6))
+
+        runner._log = log
+
+    game, report = play({1: Slot(streak=3, dead_clicks=1), 2: Slot()}, setup=pop_up_right_after_that_line)
+
+    went_perfectly(game, report)
+
+
+def test_stop_still_puts_low_graphics_back(play, tmp_path):
+    def with_graphics(game, runner):
+        (tmp_path / "GlobalBasicSettings_13.xml").write_text(
+            '<r><Item><token name="SavedQualityLevel">7</token></Item></r>', encoding="utf-8"
+        )
+        game.at(100, runner.stop_event.set)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=with_graphics, low_graphics=True)
+
+    f10_presses = [when for when, kind, detail in game.trace if kind == "key" and detail == "f10"]
+    assert len(f10_presses) == 9 + 6  # down to 1, then back up to 7
+    assert report.errors == ["Run stopped by user"]
+
+
+# Through the app's own window
+
+
+@pytest.fixture
+def app(tmp_path):
+    games = []
+
+    def start(slots, setup=None, game=None, **config):
+        pretend = FakeGame(slots, **(game or {}))
+        games.append(pretend)
+        pretend.install(tmp_path)
+        api = bridge.XynClaimAPI(tmp_path / "settings.json")
+        if setup:
+            setup(pretend, api)
+        api.start_run({"slot_count": 12, "slots": list(slots), "access_mode": "owner"} | config)
+        api._worker.join(60)
+        assert not api._worker.is_alive()
+        return pretend, api
+
+    yield start
+    for pretend in games:
+        pretend.uninstall()
+
+
+def test_the_window_makes_room_and_comes_back_when_the_run_is_over(app):
+    game, api = app({1: Slot(streak=3), 2: Slot(streak=3)},
+                    setup=lambda game, _api: game.at(100, lambda: game.player_opens(XYNCLAIM)))
+
+    assert game.claims == [(1, 4), (2, 4)] and api._final_report["errors"] == []
+    assert sum(line.startswith("Minimized XynClaim") for line in api._logs) == 1
+    assert XYNCLAIM not in game.minimized
+
+
+def test_the_small_window_left_over_a_button_is_moved_away(app):
+    def leave_it_over_play(game, _api):
+        def drag():
+            game.on_top.add(XYNCLAIM)
+            game.player_opens(XYNCLAIM)
+            game.windows[XYNCLAIM] = (1000, 900, 520, 64)  # over Play, which is there on this display
+
+        game.at(26, drag)
+
+    game, api = app({1: Slot(streak=3), 2: Slot(streak=3)}, setup=leave_it_over_play,
+                    game=dict(displays=((0, 0, 2560, 1440), (2560, 0, 1920, 1080))))
+
+    assert game.claims == [(1, 4), (2, 4)] and api._final_report["errors"] == []
+    assert game.windows[XYNCLAIM][0] >= 2560

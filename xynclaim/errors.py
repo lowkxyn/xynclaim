@@ -12,6 +12,16 @@ class FocusLost(Exception):
     than type into whatever stole focus."""
 
 
+class RobloxClosed(RuntimeError):
+    """Roblox itself is gone: closed, or it crashed."""
+
+
+class LookAgain(Exception):
+    """Another window came to the front, so what the run was about to press may not be there any
+    more. Raised right before the press. The click or key that was being sent catches it and
+    reports that it did nothing."""
+
+
 class JoinCodeRejected(RuntimeError):
     """DBOG kept the private-network panel open after a join request."""
 

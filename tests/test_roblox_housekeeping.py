@@ -42,17 +42,20 @@ def graphics_run(run_environment, level, **attrs):
     return runner
 
 
+DOWN, UP = mock.call("f10", modifier="shift", any_screen=True), mock.call("f10", any_screen=True)
+
+
 def presses(runner):
-    return [(c.args, c.kwargs) for c in runner.tap.call_args_list]
+    return runner.tap.call_args_list
 
 
-def test_low_graphics_presses_down_to_1_then_back_to_the_players_level(run_environment):
+def test_low_graphics_presses_down_to_1_then_back_to_the_players_level(run_environment, fake_clock):
     runner = graphics_run(run_environment, 7)
 
     report = runner.run()
 
     assert not report.errors
-    assert presses(runner) == [(("f10",), {"modifier": "shift"})] * 9 + [(("f10",), {})] * 6
+    assert presses(runner) == [DOWN] * 9 + [UP] * 6
     assert not paths.GRAPHICS_RESTORE_PATH.exists()
 
 
@@ -64,9 +67,9 @@ def test_automatic_graphics_is_left_alone(run_environment):
     runner.tap.assert_not_called()
 
 
-def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_environment):
+def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_environment, fake_clock):
     runner = graphics_run(run_environment, 6)
-    runner.require_focus.side_effect = errors.FocusLost("focus denied")
+    runner.tap.side_effect = [True] * 9 + [errors.FocusLost("focus denied")]
 
     report = runner.run()
 
@@ -76,12 +79,30 @@ def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_envi
     # Roblox saved bar 1 at shutdown; the note still knows the real level, even with low graphics off.
     retry = graphics_run(run_environment, 1, low_graphics=False)
     assert not retry.run().errors
-    assert presses(retry)[-5:] == [(("f10",), {})] * 5
-    assert len(presses(retry)) == 9 + 5
+    assert presses(retry) == [DOWN] * 9 + [UP] * 5
     assert not paths.GRAPHICS_RESTORE_PATH.exists()
 
 
-def test_graphics_are_raised_before_roblox_closes(run_environment):
+@pytest.mark.parametrize("pressed_down", [0, 3, 8])
+def test_graphics_stopped_on_the_way_down_still_end_at_the_players_level(run_environment, fake_clock, pressed_down):
+    runner = graphics_run(run_environment, 7)
+    bar, stop = 7, [errors.RunStopped()]
+
+    def tap(_key, modifier=None, any_screen=False):
+        nonlocal bar
+        if runner.tap.call_count > pressed_down and stop:
+            raise stop.pop()
+        bar = max(1, bar - 1) if modifier else min(10, bar + 1)
+
+    runner.tap.side_effect = tap
+
+    runner.run()
+
+    assert bar == 7
+    assert not paths.GRAPHICS_RESTORE_PATH.exists()
+
+
+def test_graphics_are_raised_before_roblox_closes(run_environment, fake_clock):
     runner = graphics_run(run_environment, 3, close_when_done=True)
     order = []
     runner.restore_graphics_in_game = mock.Mock(side_effect=lambda: order.append("restore"))

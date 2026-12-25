@@ -43,6 +43,7 @@ def engine_files(tmp_path, monkeypatch):
 def run_environment(monkeypatch, engine_files):
     geometry = roblox_window.RobloxGeometry(100, 0, 0, 1920, 1080)
     winapi = SimpleNamespace(user32=mock.Mock(), kernel32=mock.Mock())
+    winapi.user32.GetForegroundWindow.return_value = geometry.hwnd
     monkeypatch.setattr(ctypes, "windll", winapi)
     monkeypatch.setattr(roblox_window, "ensure_default_desktop", mock.Mock())
     monkeypatch.setattr(pc_settings, "keep_display_awake", mock.Mock())

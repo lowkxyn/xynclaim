@@ -4,15 +4,16 @@ from __future__ import annotations
 import ctypes
 import re
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
 
 from xynclaim import paths, reports, roblox_window, server_access
-from xynclaim.errors import FocusLost, RunStopped, UnsafeGameState
+from xynclaim.errors import FocusLost, LookAgain, RobloxClosed, RunStopped, UnsafeGameState
 from xynclaim.reports import MAX_DIAGNOSTICS
 from xynclaim.roblox_window import ROBLOX_PROCESS
 
@@ -21,14 +22,35 @@ POLL_INTERVAL = 0.12
 TRANSITION_GRACE_SECONDS = 10.0
 # How long a source screen may take to finish fading in before the first click.
 SOURCE_SETTLE_SECONDS = 2.0
+# Roblox ignores clicks for a moment after it comes to the front, and has to repaint.
+FRONT_SETTLE_SECONDS = 0.4
+# XynClaim's own window doesn't stop a run. The run waits, and goes back to Roblox by itself once
+# nobody has touched the mouse or keyboard for this long.
+IN_APP_SECONDS = 10.0
+# How long another window may be in front before the run stops. Nothing is sent meanwhile.
+AWAY_SECONDS = {
+    "another app": 1.5,  # a pop-up can come and go by itself
+    "windows": 10.0,  # the taskbar, Alt+Tab and Start are on the way to somewhere
+    "xynclaim": 10.0,  # only counts once the run is trying to go back
+}
 
 
 class GameScreen:
     """The eyes and hands of a run. Every other part builds on this one."""
 
     def clock(self) -> float:
-        """Monotonic time minus time spent paused, so waits don't expire while paused."""
-        return time.monotonic() - self._paused_seconds
+        """Time that stands still while the run waits for you, so no time limit runs out then."""
+        now = time.monotonic() if self._clock_stopped_at is None else self._clock_stopped_at
+        return now - self._paused_seconds
+
+    @contextmanager
+    def clock_stopped(self) -> Iterator[None]:
+        self._clock_stopped_at = time.monotonic()
+        try:
+            yield
+        finally:
+            self._paused_seconds += time.monotonic() - self._clock_stopped_at
+            self._clock_stopped_at = None
 
     def log(self, message: str) -> None:
         try:
@@ -41,65 +63,143 @@ class GameScreen:
                 self.errors.append(detail)
 
     def check_stopped(self) -> None:
-        if self.stop_event.is_set():
+        # Once the PC is being put back, STOP has nothing left to stop.
+        if self.stop_event.is_set() and not self._tidying_up:
             raise RunStopped
 
     def normal_input_guard(self) -> None:
+        """Have Roblox in front, unless the run was stopped."""
         self.check_stopped()
         self.require_focus(cancel_check=self.check_stopped)
         self.check_stopped()
 
-    def click(
-        self, x: int, y: int, cleanup: bool = False, before_button_send: Callable[[], None] | None = None
-    ) -> None:
-        focus_guard = self.require_focus if cleanup else self.normal_input_guard
+    def press_guard(self) -> None:
+        """The last check before a button or key goes down. It never waits for Roblox or takes the
+        focus back: by then the game may show something else, and Ctrl may be held down."""
+        self.check_stopped()
+        if not self.roblox_in_front():
+            raise LookAgain
+
+    def click(self, x: int, y: int, before_button_send: Callable[[], None] | None = None) -> bool:
+        """Click a point of the game. False means it wasn't clicked because another window came to the
+        front. Take a new picture before trying again: that's where a run waits for Roblox."""
 
         def click_guard() -> None:
-            focus_guard()
-            if self.geometry is not None:
-                target_process = roblox_window.process_name_at_screen_point(
-                    self.geometry.left + x,
-                    self.geometry.top + y,
+            self.press_guard()
+            target_process = roblox_window.process_name_at_screen_point(
+                self.geometry.left + x,
+                self.geometry.top + y,
+            )
+            if target_process.lower() != ROBLOX_PROCESS:
+                raise FocusLost(
+                    f"Roblox click point ({x}, {y}) is obstructed by "
+                    f"{target_process or 'an unknown window'}"
                 )
-                if target_process.lower() != ROBLOX_PROCESS:
-                    raise FocusLost(
-                        f"Roblox click point ({x}, {y}) is obstructed by "
-                        f"{target_process or 'an unknown window'}"
-                    )
 
-        click_guard()
-        self.input.click(x, y, click_guard, before_button_send)
+        try:
+            click_guard()
+            self.input.click(x, y, click_guard, before_button_send)
+        except LookAgain:
+            return False
+        return True
 
-    def tap(self, key: str, modifier: str | None = None) -> None:
-        self.normal_input_guard()
-        if modifier:
-            self.input.tap(key, self.normal_input_guard, modifier)
-        else:
-            self.input.tap(key, self.normal_input_guard)
+    def tap(self, key: str, modifier: str | None = None, any_screen: bool = False) -> bool:
+        """Press a key. False means it wasn't pressed, like click. A key that does the same on every
+        screen (any_screen) needs no new picture, so that one waits for Roblox by itself."""
+        guard = self.normal_input_guard if any_screen else self.press_guard
+        try:
+            guard()
+            self.input.tap(key, guard, modifier)
+        except LookAgain:
+            return False
+        return True
+
+    def type_over(self, text: str) -> bool:
+        """Replace what's in the text field that was just clicked. False means it wasn't, or only
+        partly, like click."""
+        try:
+            self.press_guard()
+            self.input.replace_text(text, self.press_guard)
+        except LookAgain:
+            return False
+        return True
+
+    def roblox_in_front(self) -> bool:
+        return ctypes.windll.user32.GetForegroundWindow() == self.geometry.hwnd
 
     def require_focus(
         self, timeout: float = 3.0, cancel_check: Callable[[], None] | None = None
     ) -> None:
+        """Have Roblox in front. A run waits for it, or stops; setting up and tidying up take it back."""
         if cancel_check is not None:
             cancel_check()
         if self.geometry is not None:
-            if ctypes.windll.user32.GetForegroundWindow() == self.geometry.hwnd:
+            if self.roblox_in_front():
                 return
             if cancel_check is not None and self._focus_stop_armed:
-                raise FocusLost(
-                    "You switched away from Roblox, so the run stopped. "
-                    "Start it again when you're ready"
-                )
+                self.wait_for_roblox_in_front()
+                return
             deadline = self.clock() + timeout
             while self.clock() < deadline:
                 if cancel_check is not None:
                     cancel_check()
                 if roblox_window.focus_roblox(self.geometry.hwnd):
-                    return
+                    time.sleep(FRONT_SETTLE_SECONDS)
+                    if self.roblox_in_front():
+                        return
                 time.sleep(0.1)
         raise FocusLost(
             f"Roblox lost focus (foreground window: {roblox_window.foreground_process_name() or 'unknown'})"
         )
+
+    def wait_for_roblox_in_front(self) -> None:
+        """Another window is in front: send nothing until Roblox is back, or stop the run.
+
+        Looking at XynClaim is fine, or its own buttons would stop the run. The limits for everything
+        else are in AWAY_SECONDS.
+        """
+        with self.clock_stopped():
+            in_front, since = "", time.monotonic()
+            try:
+                while not self.roblox_in_front():
+                    self.check_stopped()
+                    self.check_roblox_is_open()
+                    before, in_front = in_front, roblox_window.who_is_in_front()
+                    self.in_the_app = in_front == "xynclaim"
+                    if in_front != before:
+                        since = time.monotonic()
+                        if self.in_the_app:
+                            self.log(
+                                "Waiting while you're in XynClaim. The run carries on when you click Roblox, "
+                                f"or {IN_APP_SECONDS:.0f} seconds after you stop using the mouse and keyboard"
+                            )
+                    if self.in_the_app and self.seconds_until_carrying_on() > 0:
+                        since = time.monotonic()
+                    elif self.in_the_app:
+                        roblox_window.focus_roblox(self.geometry.hwnd)
+                    if time.monotonic() - since >= AWAY_SECONDS[in_front]:
+                        raise FocusLost(
+                            "Roblox didn't come back to the front, so the run stopped" if self.in_the_app else
+                            "You switched away from Roblox, so the run stopped. "
+                            "Start it again when you're ready"
+                        )
+                    time.sleep(0.1)
+            finally:
+                self.in_the_app = False
+            # XynClaim's small window stays on top of everything, so it may still cover a button.
+            self.make_room(self.geometry.hwnd)
+            time.sleep(FRONT_SETTLE_SECONDS)
+
+    @staticmethod
+    def seconds_until_carrying_on() -> float:
+        return max(0.0, IN_APP_SECONDS - roblox_window.seconds_since_last_input())
+
+    def check_roblox_is_open(self) -> None:
+        # The window goes first. Roblox itself can take a few seconds more to end.
+        if self.roblox_handle and not (
+            self.process_running() and ctypes.windll.user32.IsWindow(self.geometry.hwnd)
+        ):
+            raise RobloxClosed("Roblox closed during the run")
 
     def process_running(self, pid: int | None = None) -> bool:
         if self.roblox_handle is None:
@@ -107,16 +207,21 @@ class GameScreen:
         return ctypes.windll.kernel32.WaitForSingleObject(self.roblox_handle, 0) == 0x102
 
     def screenshot(self) -> np.ndarray:
-        self.normal_input_guard()
-        if self.roblox_handle and not self.process_running():
-            raise RuntimeError("The attached Roblox process exited during the run")
-        if self.geometry is not None and roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
+        """What the game shows now. This is where a run waits while another window is in front."""
+        while True:
+            self.normal_input_guard()
+            self.check_roblox_is_open()
+            geometry = roblox_window.client_geometry(self.geometry.hwnd)
+            picture = self.capture.grab()
+            # If another window came to the front meanwhile, the picture may show that one.
+            if self.roblox_in_front():
+                break
+        if geometry != self.geometry:
             raise RuntimeError("Roblox client geometry changed during the run")
-        return self.capture.grab()
+        return picture
 
     def save_diagnostic(self, screen: np.ndarray, label: str) -> Path:
         """Save a local-only screenshot with identity and server-code areas redacted."""
-        self.require_focus()
         current_geometry = roblox_window.client_geometry(self.geometry.hwnd) if self.geometry else None
         if current_geometry != self.geometry:
             raise RuntimeError("Roblox geometry changed; diagnostic capture was discarded")
@@ -180,7 +285,8 @@ class GameScreen:
         self, x: int, y: int, target: str, timeout: float, source: str
     ) -> tuple[np.ndarray, float]:
         """Click something on one screen (source) that opens another (target). Three tries."""
-        for attempt in range(3):
+        attempt = 0
+        while True:
             before_click = self.screenshot()
             target_visible, target_score = self.detector.matches(
                 before_click, target
@@ -201,27 +307,26 @@ class GameScreen:
                     f"Neither {source} nor {target} was visible before click "
                     f"{attempt + 1}; refusing input"
                 )
-            self.click(x, y)
+            if not self.click(x, y):
+                continue
+            attempt += 1
             try:
                 return self.wait_for(target, timeout)
             except TimeoutError:
-                if attempt < 2:
-                    self.log(
-                        f"{source} needs confirmation — retrying ({attempt + 2}/3)"
-                    )
-                    continue
-                raise
-        raise AssertionError("unreachable")
+                if attempt == 3:
+                    raise
+                self.log(f"{source} needs confirmation — retrying ({attempt + 1}/3)")
 
     def click_until_gone(self, x: int, y: int, source: str, timeout: float) -> None:
         """Click something that makes this screen go away. Two tries."""
-        for attempt in range(2):
-            if not self.detector.matches(self.screenshot(), source)[0]:
-                return
-            self.click(x, y)
+        attempt = 0
+        while self.detector.matches(self.screenshot(), source)[0]:
+            if not self.click(x, y):
+                continue
+            attempt += 1
             try:
                 return self.wait_until_gone(source, timeout)
             except TimeoutError:
-                if attempt:
+                if attempt == 2:
                     raise
                 self.log(f"{source} needs a confirmation click — retrying once")

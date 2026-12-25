@@ -23,13 +23,16 @@ class RobloxSession(Menus):
 
     def open_game(self) -> None:
         """Get Roblox open, sized, quiet and on DBOG's main menu."""
+        self._tidying_up = False
         pc_settings.keep_display_awake()
         self._display_awake = True
         already_running = self.ensure_roblox_window()
         self.size_window()
+        # Only now is it certain which display Roblox is on.
+        self.make_room(self.geometry.hwnd)
         self.capture = vision.ScreenCapture(self.geometry)
         self.quieten_roblox()
-        # From here on, switching to another app stops the run.
+        # From here on the run waits for Roblox, or stops, instead of taking the focus back.
         self._focus_stop_armed = self.stop_on_focus_loss
         self.finish_launch(already_running)
         if self.low_graphics or pc_settings.load_graphics_note() is not None:
@@ -84,10 +87,11 @@ class RobloxSession(Menus):
         """Undo what open_game changed on the PC, and close Roblox if asked to."""
         # This needs Roblox in front to tidy up, so it takes focus back.
         self._focus_stop_armed = False
+        self._tidying_up = True
         if self._original_priority is not None and self.roblox_handle:
             self.clean_up(self.restore_priority, "CPU priority restore failed")
             self._original_priority = None
-        if self._shared_code_may_be_visible:
+        if self._shared_code_may_be_visible and self.process_running():
             self.clean_up(self.clear_visible_shared_code, "Shared-code field cleanup could not be confirmed")
         if self._graphics_restore_level and self.process_running():
             # Before any close: Roblox saves graphics at shutdown, so it keeps the restored level.
@@ -317,7 +321,8 @@ class RobloxSession(Menus):
                 time.sleep(0.25)
         if already_running:
             # Roblox swallows the first synthetic click after it is focused by hand.
-            self.click(960, 300)
+            while not self.click(960, 300):
+                self.screenshot()
             time.sleep(0.5)
         self.log("Main menu detected")
 
@@ -336,17 +341,24 @@ class RobloxSession(Menus):
             return
         pc_settings.save_graphics_note(level)
         self._graphics_restore_level = level
-        # Extra presses are harmless: Roblox stops at bar 1.
-        for _ in range(GRAPHICS_BARS - 1):
-            self.tap("f10", modifier="shift")
-            time.sleep(0.1)
+        self._graphics_at_lowest = False
+        self.press_graphics_down()
         self.log(f"Roblox graphics lowered to 1 for this run (was {level})")
 
+    def press_graphics_down(self) -> None:
+        # Extra presses are harmless: Roblox stops at bar 1.
+        for _ in range(GRAPHICS_BARS - 1):
+            self.tap("f10", modifier="shift", any_screen=True)
+            time.sleep(0.1)
+        self._graphics_at_lowest = True
+
     def restore_graphics_in_game(self) -> None:
-        self.require_focus()
+        if not self._graphics_at_lowest:
+            # Stopped on the way down, so count from the bottom again.
+            self.press_graphics_down()
         level = self._graphics_restore_level
         for _ in range(level - 1):
-            self.tap("f10")
+            self.tap("f10", any_screen=True)
             time.sleep(0.1)
         self._graphics_restore_level = None
         pc_settings.clear_graphics_note()

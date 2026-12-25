@@ -46,6 +46,7 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         max_claim_day: int = 14,
         stop_on_focus_loss: bool = True,
         sequence_align_targets: dict[int, int] | None = None,
+        make_room: Callable[[int], None] = lambda roblox: None,
     ) -> None:
         self.slots = slots
         self._log = log
@@ -112,13 +113,18 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         self._audio_com = None
         self._original_priority: int | None = None
         self._graphics_restore_level: int | None = None
+        self._graphics_at_lowest = False
         self._display_awake = False
         self.mark_pending_claim = claim_state.mark_pending_claim
         # Switching away from Roblox stops the run instead of pulling Roblox back to
         # the front. Armed once window setup is done.
         self.stop_on_focus_loss = stop_on_focus_loss
         self._focus_stop_armed = False
+        self._tidying_up = False
+        self.in_the_app = False  # waiting because you're in XynClaim's window
+        self.make_room = make_room  # moves XynClaim's window off this Roblox window
         self._paused_seconds = 0.0
+        self._clock_stopped_at: float | None = None
 
     def run(self) -> RunReport:
         self.sync_day_one_seen = set()

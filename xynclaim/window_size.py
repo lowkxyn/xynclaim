@@ -354,6 +354,7 @@ def restore_roblox_window(
     focus_guard: Callable[[], None],
 ) -> None:
     x, y, width, height = restore.original_rect
+    roblox_window.unminimize(geometry.hwnd)
     current = roblox_window.client_geometry(geometry.hwnd)
     if current is None:
         raise RuntimeError("Roblox geometry is unavailable during window restore")

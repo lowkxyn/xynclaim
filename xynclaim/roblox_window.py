@@ -165,6 +165,12 @@ def client_geometry(hwnd: int) -> RobloxGeometry | None:
     return RobloxGeometry(hwnd, origin.x, origin.y, width, height)
 
 
+def unminimize(hwnd: int) -> None:
+    """A minimized window has no size, so nothing else works on it until it's back."""
+    if ctypes.windll.user32.IsIconic(hwnd):
+        ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+
+
 def wait_for_stable_geometry(
     hwnd: int, timeout: float = 30.0, stable_for: float = 2.0,
     cancel_check: Callable[[], None] | None = None,
@@ -177,6 +183,7 @@ def wait_for_stable_geometry(
     while time.monotonic() < deadline:
         if cancel_check is not None:
             cancel_check()
+        unminimize(hwnd)
         latest = client_geometry(hwnd)
         if latest is None:
             replacement = find_roblox_window()
@@ -222,6 +229,43 @@ def _process_image_name(hwnd: int) -> str:
 def foreground_process_name() -> str:
     hwnd = ctypes.windll.user32.GetForegroundWindow()
     return os.path.basename(_process_image_name(hwnd)) if hwnd else ""
+
+
+# Parts of Windows that come to the front for a moment on the way to another window.
+WINDOWS_PROGRAMS = {"startmenuexperiencehost.exe", "searchhost.exe", "shellexperiencehost.exe"}
+# Explorer draws the taskbar and Alt+Tab, but also these: a folder window and the desktop.
+EXPLORER_APP_WINDOWS = {"CabinetWClass", "Progman", "WorkerW"}
+
+
+def who_is_in_front() -> str:
+    """Whose window has the keyboard: "xynclaim", "windows" (taskbar, Alt+Tab, Start, or no
+    window at all) or "another app". Only asked when it isn't the game."""
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return "windows"
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value == os.getpid():
+        return "xynclaim"
+    program = os.path.basename(_process_image_name(hwnd)).lower()
+    if program == "explorer.exe":
+        window_class = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, window_class, 64)
+        return "another app" if window_class.value in EXPLORER_APP_WINDOWS else "windows"
+    return "windows" if program in WINDOWS_PROGRAMS else "another app"
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def seconds_since_last_input() -> float:
+    """How long nobody has touched the mouse or keyboard."""
+    last = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last))
+    # Both count milliseconds and start again at 0 after 49 days.
+    return ((ctypes.windll.kernel32.GetTickCount() - last.dwTime) & 0xFFFFFFFF) / 1000
 
 
 def process_name_at_screen_point(x: int, y: int) -> str:
@@ -324,6 +368,7 @@ def find_roblox_window(target_pid: int | None = None, target_hwnd: int | None = 
             target_hwnd = int(env_hwnd)
 
     candidates: list[RobloxGeometry] = []
+    minimized: list[int] = []
     user32 = ctypes.windll.user32
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -342,9 +387,16 @@ def find_roblox_window(target_pid: int | None = None, target_hwnd: int | None = 
         geometry = client_geometry(hwnd)
         if geometry is not None:
             candidates.append(geometry)
+        elif user32.IsIconic(hwnd):
+            minimized.append(hwnd)
         return True
 
     user32.EnumWindows(visit, 0)
+    if not candidates:
+        # Without this a run would open DBOG a second time next to the minimized one.
+        for hwnd in minimized:
+            unminimize(hwnd)
+        candidates = [geometry for geometry in map(client_geometry, minimized) if geometry is not None]
     if len(candidates) > 1:
         if target_pid is not None or target_hwnd is not None:
             candidates.sort(key=lambda g: g.width * g.height, reverse=True)
@@ -371,6 +423,8 @@ def focus_roblox(hwnd: int | None = None) -> bool:
     ensure_default_desktop()
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
+    if hwnd:
+        unminimize(hwnd)
     geometry = client_geometry(hwnd) if hwnd else find_roblox_window()
     if geometry is None:
         return False
