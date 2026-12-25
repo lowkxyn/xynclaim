@@ -1,10 +1,20 @@
+import atexit
 import ctypes
+import os
+import shutil
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+
+# The app works out its folders when it's imported, so this has to come first. A test can leave a
+# background thread behind, and that would otherwise write to the real log after the test is over.
+TEST_APP_DATA = tempfile.mkdtemp(prefix="xynclaim-tests-")
+os.environ["LOCALAPPDATA"] = TEST_APP_DATA
+atexit.register(shutil.rmtree, TEST_APP_DATA, ignore_errors=True)
 
 from xynclaim import paths, pc_settings, reports, roblox_window, vision, window_size
 from test_core import bare_runner
