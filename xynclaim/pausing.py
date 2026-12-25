@@ -23,11 +23,16 @@ class Pausing(RobloxSession):
         self.resets_at = next_daily_reset()
         self.asked_about_account = False
         self.pause_problem = ""
+        self.game_ready = False
         while self.pause_event.is_set():
+            errors = list(self.errors)
             self.put_everything_back(close_roblox=False)
+            # You may already be clicking around by now. What that spoils is in the log, but the run is fine.
+            self.errors = errors
             self.bring_back()
             self.wait_for_resume()
             self.get_ready_again()
+        self.game_ready = True
 
     def wait_for_resume(self) -> None:
         self.paused = True
@@ -52,6 +57,8 @@ class Pausing(RobloxSession):
                 self.open_game()
         except RunStopped:
             raise
+        except FocusLost:
+            self.pause_problem = "You left Roblox before the run could carry on. Press RESUME to try again"
         except Exception as error:
             self.pause_problem = f"Couldn't carry on: {error}. Press RESUME to try again"
         if self.pause_problem:
@@ -84,6 +91,7 @@ class Pausing(RobloxSession):
         """The start of a run. If you walk off meanwhile, visit_slots pauses before the first slot."""
         try:
             self.open_game()
+            self.game_ready = True
         except (FocusLost, RobloxClosed) as error:
             if not self.left_for_a_pause(error):
                 raise
@@ -110,7 +118,7 @@ class Pausing(RobloxSession):
         if self.paused:
             return self.paused_text(self.queue[position + 1], left)
         if self.pause_event.is_set():
-            if position < 0:
+            if not self.game_ready:
                 return "Pausing as soon as the game is ready"
             slot = self.queue[position]
             if not left:

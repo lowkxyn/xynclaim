@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from fake_game import OTHER_APP, ROBLOX, Slot
+from fake_game import OTHER_APP, ROBLOX, SECOND_ROBLOX, XYNCLAIM, Slot
 from test_whole_runs import input_sent, outcomes, went_perfectly
 
 
@@ -74,3 +74,243 @@ def test_leaving_roblox_after_pressing_pause_does_that_slot_again(play, second):
     assert sorted(game.claims) == [(1, 4), (2, 1)]
     assert report.errors == []
     assert not game.elsewhere and not game.forbidden
+
+
+def at_pause(*steps):
+    """Press PAUSE during slot 1, then do each (second, step). A step gets the game and the runner."""
+
+    def setup(game, runner):
+        game.at(20 if game.screen == "main_menu" else 60, runner.pause_event.set)
+        for second, step in steps:
+            game.at(second, lambda step=step: step(game, runner))
+
+    return setup
+
+
+def resume(_game, runner):
+    runner.pause_event.clear()
+
+
+def stop(_game, runner):
+    runner.stop_event.set()
+
+
+def close_roblox(game, _runner):
+    game.close_roblox()
+
+
+def open_roblox(game, _runner):
+    game.open_roblox()
+
+
+ALREADY_OPEN = dict(running=True, screen="main_menu")
+
+
+def test_a_roblox_the_run_opened_is_opened_again_if_it_was_closed(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, close_roblox), (400, resume)))
+
+    went_perfectly(game, report)
+    # Every launch asks Windows twice.
+    assert len([entry for entry in game.trace if entry[1] == "launch"]) == 4
+
+
+def test_a_roblox_you_opened_yourself_is_not_opened_by_resume(play):
+    game, report = play(
+        {1: Slot(streak=3), 2: Slot()},
+        at_pause((300, close_roblox), (400, resume), (500, open_roblox), (600, resume)), game=ALREADY_OPEN,
+    )
+
+    went_perfectly(game, report)
+    assert not [entry for entry in game.trace if entry[1] == "launch"]
+    assert moments(game, "Roblox is closed. Open DBOG again on the same account, then press RESUME")
+
+
+@pytest.mark.parametrize("game_was_open", [True, False])
+def test_a_roblox_the_run_does_not_know_needs_a_second_resume(play, game_was_open):
+    # It may be signed in to another account, and slots belong to an account.
+    game, report = play(
+        {1: Slot(streak=3), 2: Slot()},
+        at_pause((300, close_roblox), (310, open_roblox), (400, resume), (500, resume)),
+        game=ALREADY_OPEN if game_was_open else None,
+    )
+
+    went_perfectly(game, report)
+    [asked] = moments(game, "This isn't the Roblox the run was using")
+    assert not input_sent(game, 310, 500)
+    assert 400 <= asked < 401
+
+
+def test_a_second_roblox_next_to_it_does_not_matter(play):
+    def open_another(game, _runner):
+        game.windows[SECOND_ROBLOX] = (50, 50, 1296, 759)
+        game.switch_to(SECOND_ROBLOX)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, open_another), (400, resume)))
+
+    went_perfectly(game, report)
+
+
+def test_a_resume_that_does_not_work_can_be_tried_again(play):
+    def hold_on_to_another_app(game, _runner):
+        game.player_opens(OTHER_APP)
+        game.focus_allowed = False
+
+    def let_go(game, _runner):
+        game.focus_allowed = True
+
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        at_pause((290, hold_on_to_another_app), (300, resume), (390, let_go), (400, resume)))
+
+    went_perfectly(game, report)
+    assert moments(game, "You left Roblox before the run could carry on. Press RESUME to try again")
+
+
+def test_a_game_that_shut_during_the_pause_keeps_the_run_paused(play):
+    def shut(game, _runner):
+        game.close_roblox()
+        game.shut = True
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, shut), (400, resume), (900, stop)))
+
+    assert game.claims == [(1, 4)]
+    assert moments(game, "Couldn't carry on: DBOG's main menu never appeared")
+    assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
+
+
+@pytest.mark.parametrize("screen", [
+    "title", "main_menu", "slot_select", "server_menu", "private_panel", "world", "daily", "game_menu", "travel_menu",
+])
+def test_you_can_leave_the_game_on_any_screen(play, screen):
+    def play_a_bit(game, _runner):
+        game.player_opens(ROBLOX, for_seconds=60)
+        game.slot, game.screen = 1, screen
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, play_a_bit), (400, resume)))
+
+    assert game.claims == [(1, 4), (2, 1)]
+    assert report.errors == [] and not game.forbidden and not game.elsewhere
+
+
+def test_closing_roblox_right_when_the_pause_starts_is_not_an_error(play):
+    def setup(game, runner):
+        game.at(60, runner.pause_event.set)
+        said = game.log
+
+        def log(line):
+            said(line)
+            if line == "Leaving Roblox open" and runner.pause_event.is_set():
+                game.after(0.2, game.close_roblox)
+
+        runner.log = log
+        game.at(400, runner.pause_event.clear)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert moments(game, "Window restore failed")
+    went_perfectly(game, report)
+
+
+def test_five_hours_of_pause_do_not_count_as_run_time(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((5 * 3600, resume)))
+
+    went_perfectly(game, report)
+    assert report.total_seconds < 400
+    assert not any(result.seconds > 200 for result in report.slots)
+
+
+def test_pressing_pause_and_resume_quickly_changes_nothing(play):
+    def setup(game, runner):
+        for second in range(5, 200, 2):
+            game.at(second, runner.pause_event.set)
+            game.at(second + 0.3, runner.pause_event.clear)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    went_perfectly(game, report)
+
+
+def test_pause_again_right_after_resume(play):
+    def again(game, runner):
+        resume(game, runner)
+        game.after(2, runner.pause_event.set)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, again), (600, resume)))
+
+    went_perfectly(game, report)
+    assert len(moments(game, "Paused. Slot 2 is next")) == 2
+
+
+def test_the_pc_is_back_to_normal_while_paused_and_set_up_again_after(play, monkeypatch):
+    states = []
+
+    def look(game, _runner):
+        kinds = [(kind, detail) for _when, kind, detail in game.trace]
+        priorities = [detail for kind, detail in kinds if kind == "priority"]
+        sound = [kind for kind, _detail in kinds if kind in {"muted", "unmuted"}]
+        states.append((priorities[-1], sound[-1], game.awake, game.windows[ROBLOX]))
+
+    game, report = play(
+        {1: Slot(streak=3), 2: Slot()}, at_pause((55, look), (300, look), (400, resume), (440, look)),
+        mute_roblox=True, low_cpu_priority=True,
+    )
+
+    went_perfectly(game, report)
+    (*_, small) = states[1]
+    assert small == (100, 80, 1296, 759)
+    assert states[1][:3] == (0x20, "unmuted", False)
+    assert states[0][:3] == states[2][:3] == (0x4000, "muted", True)
+
+
+@pytest.mark.parametrize("second", range(60, 300, 10))
+def test_a_pause_does_not_disturb_the_second_visit_of_a_day_1_slot(play, second):
+    # Slot 1 is on Day 1 already, so it's held until slot 2 got there and then visited again.
+    game, report = play({1: Slot(streak=0), 2: Slot(streak=0)}, pause(second, second + 300),
+                        slot_mismatch_policies={1: "sync", 2: "sync"})
+
+    assert game.claims == [(2, 1), (1, 1)]
+    assert outcomes(report) == {1: "claimed_verified", 2: "claimed_verified"}
+    assert report.errors == []
+
+
+def test_pause_pressed_in_the_app_only_waits_a_moment(play):
+    def setup(game, runner):
+        game.at(60, lambda: game.player_opens(XYNCLAIM))
+        game.at(61, runner.pause_event.set)
+        game.at(400, runner.pause_event.clear)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    went_perfectly(game, report)
+    assert [entry for entry in game.trace if entry[1:] == ("front window", "RobloxPlayerBeta.exe") and 61 < entry[0] < 63]
+
+
+@pytest.mark.parametrize(("second", "words"), [
+    (20, "Pausing as soon as the game is ready"),
+    (60, "Finishing slot 1, then pausing. If you leave Roblox now, slot 1 starts over later"),
+    (250, "Paused. Slot 2 is next, 1 to go. Roblox is yours to use. RESUME before the daily reset at "),
+])
+def test_what_the_window_says(play, second, words):
+    said = []
+
+    def setup(game, runner):
+        game.at(min(second, 60) - 1, runner.pause_event.set)
+        game.at(second, lambda: said.append(runner.what_next()))
+        game.at(300, runner.pause_event.clear)
+
+    play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert said[0].startswith(words)
+
+
+def test_the_last_slot_ends_the_run_instead_of_pausing(play):
+    said = []
+
+    def setup(game, runner):
+        game.at(60, runner.pause_event.set)
+        game.at(61, lambda: said.append(runner.what_next()))
+
+    game, report = play({1: Slot(streak=3)}, setup)
+
+    assert said == ["Slot 1 is the last one, so the run ends after it"]
+    assert game.claims == [(1, 4)] and report.errors == []
+    assert not moments(game, "Paused.")

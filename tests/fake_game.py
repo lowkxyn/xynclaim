@@ -29,10 +29,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-ROBLOX, XYNCLAIM, OTHER_APP, TASKBAR = 500, 700, 900, 300  # window handles
-PROCESS_NAMES = {4242: "RobloxPlayerBeta.exe", os.getpid(): "XynClaim.exe", 6060: "Notepad.exe", 7070: "explorer.exe"}
-WINDOW_PROCESS = {ROBLOX: 4242, XYNCLAIM: os.getpid(), OTHER_APP: 6060, TASKBAR: 7070}
-WINDOW_CLASS = {ROBLOX: "WINDOWSCLIENT", XYNCLAIM: "WindowsForms10", OTHER_APP: "Notepad", TASKBAR: "Shell_TrayWnd"}
+ROBLOX, SECOND_ROBLOX, XYNCLAIM, OTHER_APP, TASKBAR = 500, 600, 700, 900, 300  # window handles
+PROCESS_NAMES = {5252: "RobloxPlayerBeta.exe", os.getpid(): "XynClaim.exe", 6060: "Notepad.exe", 7070: "explorer.exe"}
+WINDOW_PROCESS = {SECOND_ROBLOX: 5252, XYNCLAIM: os.getpid(), OTHER_APP: 6060, TASKBAR: 7070}
+WINDOW_CLASS = {ROBLOX: "WINDOWSCLIENT", SECOND_ROBLOX: "WINDOWSCLIENT", XYNCLAIM: "WindowsForms10", OTHER_APP: "Notepad", TASKBAR: "Shell_TrayWnd"}
 MINIMIZED = (-32000, -32000, 160, 28)  # where Windows puts a minimized window
 FRAME = (16, 39)  # window border and title bar, in pixels
 DEAF_SECONDS = 0.3  # Roblox ignores clicks this long after coming to the front
@@ -120,7 +120,7 @@ class User32(WindowsCalls):
 
     def GetWindowThreadProcessId(self, hwnd, pid):
         if pid is not None:
-            pid._obj.value = WINDOW_PROCESS.get(hwnd, 0) if hwnd in self.game.windows else 0
+            pid._obj.value = self.game.process_of(hwnd) if hwnd in self.game.windows else 0
         return hwnd
 
     def IsWindowVisible(self, hwnd):
@@ -256,10 +256,10 @@ class Kernel32(WindowsCalls):
 
     def OpenProcess(self, _access, _inherit, pid):
         pid = getattr(pid, "value", pid)
-        return pid if pid in PROCESS_NAMES and self.game.alive(pid) else 0
+        return pid if self.game.name_of(pid) and self.game.alive(pid) else 0
 
     def QueryFullProcessImageNameW(self, handle, _flags, name, _size):
-        name.value = "C:\\Programs\\" + PROCESS_NAMES[handle]
+        name.value = "C:\\Programs\\" + self.game.name_of(handle)
         return 1
 
     def WaitForSingleObject(self, handle, _milliseconds):
@@ -325,6 +325,8 @@ class FakeGame:
         self.roblox_rect = (100, 80, 1296, 759) if window in displays else window
         self.displays = displays
         self.minimized = {}  # window -> where it was
+        self.roblox_pid = 4242  # goes up by one each time Roblox is opened again
+        self.was_open = running
         self.on_top = set()  # windows that stay above the one in front
         self.foreground = XYNCLAIM
         self.front_since = 0.0  # when Roblox last came to the front
@@ -399,8 +401,16 @@ class FakeGame:
 
     # Windows and processes
 
+    def process_of(self, hwnd):
+        return self.roblox_pid if hwnd == ROBLOX else WINDOW_PROCESS.get(hwnd, 0)
+
+    def name_of(self, pid):
+        return "RobloxPlayerBeta.exe" if 4242 <= pid <= self.roblox_pid else PROCESS_NAMES.get(pid, "")
+
     def alive(self, pid):
-        return pid != WINDOW_PROCESS[ROBLOX] or ROBLOX in self.windows
+        if 4242 <= pid <= self.roblox_pid:
+            return pid == self.roblox_pid and ROBLOX in self.windows
+        return pid != 5252 or SECOND_ROBLOX in self.windows
 
     def client(self, hwnd):
         left, top, width, height = self.windows[hwnd]
@@ -412,7 +422,7 @@ class FakeGame:
         if self.foreground != hwnd:
             self.foreground = hwnd
             self.front_since = self.now
-            self.note("front window", PROCESS_NAMES[WINDOW_PROCESS[hwnd]])
+            self.note("front window", self.name_of(self.process_of(hwnd)))
 
     def player_opens(self, hwnd, for_seconds=0.0):
         """The player clicks a window, and keeps using it for a while."""
@@ -459,15 +469,19 @@ class FakeGame:
         if ROBLOX in self.windows or not self.opens:
             return True
 
-        def appear():
-            if ROBLOX not in self.windows:
-                self.windows[ROBLOX] = self.roblox_rect
-                self.switch_to(ROBLOX)
-                self.screen = "blank"
-                self.show("join_error" if self.shut else "title", 15.0)
-
-        self.after(4.0, appear)
+        self.after(4.0, self.open_roblox)
         return True
+
+    def open_roblox(self):
+        """Roblox's window comes up with DBOG loading in it, whoever started it."""
+        if ROBLOX in self.windows:
+            return
+        self.roblox_pid += int(self.was_open)
+        self.was_open = True
+        self.windows[ROBLOX] = self.roblox_rect
+        self.switch_to(ROBLOX)
+        self.screen = "blank"
+        self.show("join_error" if self.shut else "title", 15.0)
 
     def close_roblox(self):
         if self.windows.pop(ROBLOX, None):
@@ -478,7 +492,7 @@ class FakeGame:
     def run_command(self, command, **_options):
         output = ""
         if command[0] == "tasklist" and ROBLOX in self.windows:
-            output = '"RobloxPlayerBeta.exe","4242","Console","1","900,000 K"\nRobloxPlayerBeta.exe  4242'
+            output = f'"RobloxPlayerBeta.exe","{self.roblox_pid}","Console","1","900,000 K"\nRobloxPlayerBeta.exe  {self.roblox_pid}'
         elif command[0] == "taskkill":
             self.note("taskkill", command[-1])
             self.close_roblox()

@@ -130,6 +130,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.pause_event = pause_event or threading.Event()  # set: you want a pause. Cleared: carry on
         self.paused = False  # standing still, with the PC back to normal
         self.pause_problem = ""  # why Resume didn't work
+        self.game_ready = False  # on DBOG's menu, so the slots can start or go on
         self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
         self._paused_seconds = 0.0
         self._clock_stopped_at: float | None = None
@@ -137,6 +138,7 @@ class DBOGRunner(Pausing, SlotClaimer):
     def run(self) -> RunReport:
         self.sync_day_one_seen = set()
         self.queue, self.position = list(self.slots), -1
+        self.game_ready = False
         roblox_window.ensure_default_desktop()
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
         try:

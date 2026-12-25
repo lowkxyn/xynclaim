@@ -76,6 +76,7 @@ def bare_runner(**attrs):
         pause_event=threading.Event(),
         paused=False,
         pause_problem="",
+        game_ready=False,
         opened_roblox=False,
         capture=None,
         roblox_pid=None,
