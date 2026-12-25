@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths, roblox_window
+from xynclaim import errors, paths, pc_settings, roblox_window
 from test_core import bare_runner
 
 def settings_with_level(level):
@@ -26,11 +26,11 @@ def test_read_saved_quality_level(tmp_path, xml, expected):
     path = tmp_path / "GlobalBasicSettings_13.xml"
     path.write_text(xml, encoding="utf-8")
 
-    assert claimer.read_saved_quality_level(path) == expected
+    assert pc_settings.read_saved_quality_level(path) == expected
 
 
 def test_missing_settings_file_reads_as_unknown(tmp_path):
-    assert claimer.read_saved_quality_level(tmp_path / "missing.xml") is None
+    assert pc_settings.read_saved_quality_level(tmp_path / "missing.xml") is None
 
 
 def graphics_run(run_environment, level, **attrs):
@@ -71,7 +71,7 @@ def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_envi
     report = runner.run()
 
     assert any("Graphics restore failed" in error for error in report.errors)
-    assert claimer.load_graphics_note() == 6
+    assert pc_settings.load_graphics_note() == 6
 
     # Roblox saved bar 1 at shutdown; the note still knows the real level, even with low graphics off.
     retry = graphics_run(run_environment, 1, low_graphics=False)

@@ -11,7 +11,16 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import APP_NAME, errors, mouse_keyboard, paths, roblox_window, server_access, window_size
+from xynclaim import (
+    APP_NAME,
+    errors,
+    mouse_keyboard,
+    paths,
+    pc_settings,
+    roblox_window,
+    server_access,
+    window_size,
+)
 
 
 def bare_runner(**attrs):
@@ -856,8 +865,8 @@ class RunnerStateRoutingTests(unittest.TestCase):
             ]
         )
 
-        with mock.patch.object(claimer, "keep_display_awake"), mock.patch.object(
-            claimer, "release_display_awake"
+        with mock.patch.object(pc_settings, "keep_display_awake"), mock.patch.object(
+            pc_settings, "release_display_awake"
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
@@ -894,8 +903,8 @@ class RunnerStateRoutingTests(unittest.TestCase):
         runner.screenshot = mock.MagicMock(return_value="failure-screen")
         runner.save_diagnostic = mock.MagicMock(return_value=Path("navigation.png"))
 
-        with mock.patch.object(claimer, "keep_display_awake"), mock.patch.object(
-            claimer, "release_display_awake"
+        with mock.patch.object(pc_settings, "keep_display_awake"), mock.patch.object(
+            pc_settings, "release_display_awake"
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
@@ -1150,18 +1159,18 @@ class DisplayCleanupHelperTests(unittest.TestCase):
         with mock.patch.object(ctypes.windll, "kernel32") as kernel32, mock.patch.object(
             ctypes.windll, "user32"
         ) as user32:
-            claimer.keep_display_awake()
+            pc_settings.keep_display_awake()
 
         kernel32.SetThreadExecutionState.assert_called_once_with(
-            claimer.ES_CONTINUOUS | claimer.ES_SYSTEM_REQUIRED | claimer.ES_DISPLAY_REQUIRED
+            pc_settings.ES_CONTINUOUS | pc_settings.ES_SYSTEM_REQUIRED | pc_settings.ES_DISPLAY_REQUIRED
         )
         self.assertEqual(user32.mouse_event.call_count, 2)
 
     def test_release_display_awake_clears_system_and_display_flags(self):
         with mock.patch.object(ctypes.windll, "kernel32") as kernel32:
-            claimer.release_display_awake()
+            pc_settings.release_display_awake()
 
-        kernel32.SetThreadExecutionState.assert_called_once_with(claimer.ES_CONTINUOUS)
+        kernel32.SetThreadExecutionState.assert_called_once_with(pc_settings.ES_CONTINUOUS)
 
 
 class RunEnvironmentTests(unittest.TestCase):
@@ -1202,11 +1211,11 @@ class RunEnvironmentTests(unittest.TestCase):
         other_volume = mock.MagicMock()
         other = mock.MagicMock(ProcessId=99, SimpleAudioVolume=other_volume)
         with mock.patch.object(AudioUtilities, "GetAllSessions", return_value=[other, matching]):
-            states = claimer.mute_process_audio(42)
+            states = pc_settings.mute_process_audio(42)
 
         matching_volume.SetMute.assert_called_once_with(1, None)
         other_volume.SetMute.assert_not_called()
-        claimer.restore_process_audio(states)
+        pc_settings.restore_process_audio(states)
         matching_volume.SetMute.assert_called_with(0, None)
 
 
@@ -1516,7 +1525,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         with mock.patch.object(AudioUtilities, "GetAllSessions", return_value=sessions), self.assertRaisesRegex(
             RuntimeError, "audio mute failed"
         ):
-            claimer.mute_process_audio(42)
+            pc_settings.mute_process_audio(42)
 
         self.assertEqual(first.SetMute.call_args_list, [mock.call(1, None), mock.call(0, None)])
         self.assertEqual(second.SetMute.call_args_list, [mock.call(1, None), mock.call(1, None)])
@@ -1527,7 +1536,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         first.SetMute.side_effect = RuntimeError("first")
         second.SetMute.side_effect = RuntimeError("second")
         with self.assertRaisesRegex(RuntimeError, "2 audio session") as context:
-            claimer.restore_process_audio([(first, False), (second, True)])
+            pc_settings.restore_process_audio([(first, False), (second, True)])
 
         self.assertIn("first", str(context.exception))
         self.assertIn("second", str(context.exception))
@@ -1543,7 +1552,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         )
         runner.close_roblox = mock.MagicMock(side_effect=lambda: events.append("close"))
         with mock.patch.object(
-            claimer,
+            pc_settings,
             "restore_process_audio",
             side_effect=lambda _states: events.append("restore"),
         ):

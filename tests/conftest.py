@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import paths, roblox_window, window_size
+from xynclaim import paths, pc_settings, roblox_window, window_size
 from test_core import bare_runner
 
 
@@ -36,8 +36,8 @@ def run_environment(monkeypatch, engine_files):
     winapi = SimpleNamespace(user32=mock.Mock(), kernel32=mock.Mock())
     monkeypatch.setattr(ctypes, "windll", winapi)
     monkeypatch.setattr(roblox_window, "ensure_default_desktop", mock.Mock())
-    monkeypatch.setattr(claimer, "keep_display_awake", mock.Mock())
-    monkeypatch.setattr(claimer, "release_display_awake", mock.Mock())
+    monkeypatch.setattr(pc_settings, "keep_display_awake", mock.Mock())
+    monkeypatch.setattr(pc_settings, "release_display_awake", mock.Mock())
     monkeypatch.setattr(paths, "GRAPHICS_RESTORE_PATH", engine_files / "graphics_restore.json")
     monkeypatch.setattr(paths, "ROBLOX_SETTINGS_PATH", engine_files / "GlobalBasicSettings_13.xml")
     monkeypatch.setattr(roblox_window, "wait_for_stable_geometry", mock.Mock(return_value=geometry))

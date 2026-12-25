@@ -10,7 +10,6 @@ import subprocess
 import sys
 import threading
 import time
-import xml.etree.ElementTree as ET
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -27,6 +26,7 @@ from xynclaim import (
     mouse_keyboard,
     ocr,
     paths,
+    pc_settings,
     roblox_window,
     server_access,
     window_size,
@@ -39,6 +39,7 @@ from xynclaim.errors import (
     SlotUnavailable,
     UnsafeGameState,
 )
+from xynclaim.pc_settings import GRAPHICS_BARS
 from xynclaim.roblox_window import (
     GAME_URI,
     ROBLOX_PROCESS,
@@ -49,7 +50,6 @@ from xynclaim.roblox_window import (
 from xynclaim.window_size import WindowRestore
 
 
-GRAPHICS_BARS = 10
 MAX_DIAGNOSTICS = 10
 MAX_RECEIPTS = 30
 # The "Daily reward" toast sits top-centre, above the still-open daily panel.
@@ -278,104 +278,6 @@ class ScreenCapture:
         self._capture.close()
 
 
-# A run captures Roblox with BitBlt. If the display has gone to sleep on an
-# unattended machine, capture fails. Keep the panel powered for the run; a 1px
-# input nudge wakes it if it was already off.
-ES_CONTINUOUS = 0x80000000
-ES_SYSTEM_REQUIRED = 0x00000001
-ES_DISPLAY_REQUIRED = 0x00000002
-
-
-def keep_display_awake() -> None:
-    ctypes.windll.kernel32.SetThreadExecutionState(
-        ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
-    )
-    ctypes.windll.user32.mouse_event(0x0001, 1, 0, 0, 0)
-    ctypes.windll.user32.mouse_event(0x0001, -1, 0, 0, 0)
-
-
-def release_display_awake() -> None:
-    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
-
-
-def read_saved_quality_level(path: Path | None = None) -> int | None:
-    """Roblox's SavedQualityLevel: 0 is Automatic, 1-10 are the Manual graphics bars."""
-    try:
-        root = ET.parse(path or paths.ROBLOX_SETTINGS_PATH).getroot()
-    except (OSError, ET.ParseError):
-        return None
-    for item in root.iter():
-        if item.attrib.get("name") == "SavedQualityLevel":
-            try:
-                level = int(item.text or "")
-            except ValueError:
-                return None
-            return level if 0 <= level <= GRAPHICS_BARS else None
-    return None
-
-
-def load_graphics_note(path: Path | None = None) -> int | None:
-    try:
-        level = json.loads((path or paths.GRAPHICS_RESTORE_PATH).read_text(encoding="utf-8"))["level"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return level if isinstance(level, int) and 1 <= level <= GRAPHICS_BARS else None
-
-
-def save_graphics_note(level: int, path: Path | None = None) -> None:
-    note = path or paths.GRAPHICS_RESTORE_PATH
-    note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text(json.dumps({"level": level}), encoding="utf-8")
-
-
-def clear_graphics_note(path: Path | None = None) -> None:
-    (path or paths.GRAPHICS_RESTORE_PATH).unlink(missing_ok=True)
-
-
-def mute_process_audio(process_id: int) -> list[tuple[object, bool]]:
-    """Mute only audio sessions owned by one process, returning restore state."""
-    try:
-        from pycaw.pycaw import AudioUtilities
-    except ImportError as error:
-        raise RuntimeError("Roblox mute support is not installed") from error
-    restore_states: list[tuple[object, bool]] = []
-    try:
-        for session in AudioUtilities.GetAllSessions():
-            if session.ProcessId != process_id:
-                continue
-            volume = session.SimpleAudioVolume
-            was_muted = bool(volume.GetMute())
-            # Record before muting. A COM call can apply the change and still fail,
-            # so rollback must include the session whose call raised.
-            restore_states.append((volume, was_muted))
-            volume.SetMute(1, None)
-    except (Exception, KeyboardInterrupt) as mute_error:
-        try:
-            restore_process_audio(restore_states)
-        except Exception as rollback_error:
-            raise RuntimeError(
-                f"Roblox audio mute failed ({mute_error}); rollback also failed "
-                f"({rollback_error})"
-            ) from mute_error
-        if isinstance(mute_error, KeyboardInterrupt):
-            raise
-        raise RuntimeError(f"Roblox audio mute failed: {mute_error}") from mute_error
-    return restore_states
-
-
-def restore_process_audio(states: list[tuple[object, bool]]) -> None:
-    errors: list[str] = []
-    for volume, was_muted in states:
-        try:
-            volume.SetMute(int(was_muted), None)
-        except (Exception, KeyboardInterrupt) as error:
-            errors.append(f"{type(error).__name__}: {error}")
-    if errors:
-        raise RuntimeError(
-            f"Couldn't restore {len(errors)} audio session(s): {'; '.join(errors)}"
-        )
-
-
 class DBOGRunner:
     def __init__(
         self,
@@ -573,14 +475,14 @@ class DBOGRunner:
         The keys only work in Manual mode. The level comes from Roblox's settings file,
         or from a note left by a run that never got to raise it again.
         """
-        level = load_graphics_note() or read_saved_quality_level()
+        level = pc_settings.load_graphics_note() or pc_settings.read_saved_quality_level()
         if level is None:
             self.log("Couldn't read the Roblox graphics level; leaving graphics alone")
             return
         if level == 0:
             self.log("Roblox graphics is on Automatic; set it to Manual for low graphics to work")
             return
-        save_graphics_note(level)
+        pc_settings.save_graphics_note(level)
         self._graphics_restore_level = level
         # Extra presses are harmless: Roblox stops at bar 1.
         for _ in range(GRAPHICS_BARS - 1):
@@ -596,7 +498,7 @@ class DBOGRunner:
             self.tap("f10")
             time.sleep(0.1)
         self._graphics_restore_level = None
-        clear_graphics_note()
+        pc_settings.clear_graphics_note()
         self.log(f"Roblox graphics back to {level}")
 
     def require_focus(
@@ -1497,7 +1399,7 @@ class DBOGRunner:
             self._original_priority = int(priority)
             self.log("Roblox CPU priority lowered for this run")
         if getattr(self, "mute_roblox", False):
-            self._audio_restore = mute_process_audio(self.roblox_pid)
+            self._audio_restore = pc_settings.mute_process_audio(self.roblox_pid)
             if self._audio_restore:
                 self.log("Roblox audio muted for this run")
             else:
@@ -1647,7 +1549,7 @@ class DBOGRunner:
                 self.log(detail)
         if getattr(self, "_audio_restore", None):
             try:
-                restore_process_audio(self._audio_restore)
+                pc_settings.restore_process_audio(self._audio_restore)
                 self.log("Restored Roblox audio")
             except Exception as error:
                 detail = f"Audio restore failed: {type(error).__name__}: {error}"
@@ -1685,7 +1587,7 @@ class DBOGRunner:
         try:
             self.check_stopped()
             self.acquire_run_mutex()
-            keep_display_awake()
+            pc_settings.keep_display_awake()
             display_awake = True
             already_running = self.ensure_roblox_window()
             if self.geometry is None:
@@ -1728,7 +1630,7 @@ class DBOGRunner:
                 self.apply_run_environment()
             self._focus_stop_armed = getattr(self, "stop_on_focus_loss", False)
             self.finish_launch(already_running)
-            if getattr(self, "low_graphics", False) or load_graphics_note() is not None:
+            if getattr(self, "low_graphics", False) or pc_settings.load_graphics_note() is not None:
                 # A leftover note means an earlier run died at bar 1: lower (a no-op)
                 # so this run's cleanup raises it back to the player's level.
                 self.lower_graphics_in_game()
@@ -1975,7 +1877,7 @@ class DBOGRunner:
                     self.log(detail)
             if display_awake:
                 try:
-                    release_display_awake()
+                    pc_settings.release_display_awake()
                 except Exception as error:
                     detail = f"Power cleanup failed: {type(error).__name__}: {error}"
                     self.errors.append(detail)

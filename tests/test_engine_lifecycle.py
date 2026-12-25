@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths, roblox_window
+from xynclaim import errors, paths, pc_settings, roblox_window
 
 
 REAL_GEOMETRY_WAIT = roblox_window.wait_for_stable_geometry
@@ -24,7 +24,7 @@ def test_log_sink_failure_cannot_skip_cleanup(run_environment):
 
     runner.close_then_restore_audio.assert_called_once()
     runner.capture.close.assert_called_once()
-    claimer.release_display_awake.assert_called_once()
+    pc_settings.release_display_awake.assert_called_once()
     assert runner.roblox_handle is None and runner.run_mutex is None
     claimer.save_report.assert_called_once()
     assert any("Log output failed" in error for error in report.errors)
@@ -61,8 +61,8 @@ def test_audio_com_is_owned_on_each_run_thread_through_restoration(run_environme
         events.append("restore")
 
     monkeypatch.setitem(sys.modules, "comtypes", SimpleNamespace(CoInitialize=initialize, CoUninitialize=uninitialize))
-    monkeypatch.setattr(claimer, "mute_process_audio", mute)
-    monkeypatch.setattr(claimer, "restore_process_audio", restore)
+    monkeypatch.setattr(pc_settings, "mute_process_audio", mute)
+    monkeypatch.setattr(pc_settings, "restore_process_audio", restore)
     for _ in range(2):
         runner = run_environment(mute_roblox=True, slots=[1])
         worker = threading.Thread(target=lambda: reports.append(runner.run()))
@@ -144,7 +144,7 @@ def test_ctrl_c_during_close_still_restores_audio_and_finishes_cleanup(run_envir
     runner = run_environment(close_when_done=True, _audio_restore=states)
     runner.close_roblox = mock.Mock(side_effect=KeyboardInterrupt())
     restore = mock.Mock()
-    monkeypatch.setattr(claimer, "restore_process_audio", restore)
+    monkeypatch.setattr(pc_settings, "restore_process_audio", restore)
 
     try:
         report = runner.run()
@@ -152,7 +152,7 @@ def test_ctrl_c_during_close_still_restores_audio_and_finishes_cleanup(run_envir
         pytest.fail("Ctrl+C during close skipped audio and the remaining cleanup")
 
     restore.assert_called_once_with(states)
-    claimer.release_display_awake.assert_called_once()
+    pc_settings.release_display_awake.assert_called_once()
     assert runner.roblox_handle is None and runner.run_mutex is None
     assert any("KeyboardInterrupt" in error for error in report.errors)
     claimer.save_report.assert_called_once()
@@ -164,7 +164,7 @@ def test_interrupted_audio_restore_still_attempts_the_other_sessions():
 
     try:
         with pytest.raises(RuntimeError, match="KeyboardInterrupt"):
-            claimer.restore_process_audio([(first, False), (second, True)])
+            pc_settings.restore_process_audio([(first, False), (second, True)])
     except KeyboardInterrupt:
         pytest.fail("The interrupted restore abandoned later audio sessions")
 
@@ -182,7 +182,7 @@ def test_interrupted_mute_rolls_back_all_touched_sessions(monkeypatch):
     ))
 
     with pytest.raises(KeyboardInterrupt):
-        claimer.mute_process_audio(42)
+        pc_settings.mute_process_audio(42)
 
     assert first.SetMute.call_args_list == [mock.call(1, None), mock.call(0, None)]
     assert second.SetMute.call_args_list == [mock.call(1, None), mock.call(1, None)]
