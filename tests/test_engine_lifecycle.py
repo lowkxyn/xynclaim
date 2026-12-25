@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths, pc_settings, roblox_window
+from xynclaim import errors, paths, pc_settings, reports, roblox_window
 
 
 REAL_GEOMETRY_WAIT = roblox_window.wait_for_stable_geometry
@@ -26,7 +26,7 @@ def test_log_sink_failure_cannot_skip_cleanup(run_environment):
     runner.capture.close.assert_called_once()
     pc_settings.release_display_awake.assert_called_once()
     assert runner.roblox_handle is None and runner.run_mutex is None
-    claimer.save_report.assert_called_once()
+    reports.save_report.assert_called_once()
     assert any("Log output failed" in error for error in report.errors)
     assert all("secret-code" not in error for error in report.errors)
 
@@ -35,7 +35,7 @@ def test_audio_com_is_owned_on_each_run_thread_through_restoration(run_environme
     local = threading.local()
     imported = [False]
     events = []
-    reports = []
+    finished = []
 
     def initialize():
         local.initialized = True
@@ -65,12 +65,12 @@ def test_audio_com_is_owned_on_each_run_thread_through_restoration(run_environme
     monkeypatch.setattr(pc_settings, "restore_process_audio", restore)
     for _ in range(2):
         runner = run_environment(mute_roblox=True, slots=[1])
-        worker = threading.Thread(target=lambda: reports.append(runner.run()))
+        worker = threading.Thread(target=lambda: finished.append(runner.run()))
         worker.start()
         worker.join(timeout=5)
         assert not worker.is_alive()
 
-    assert len(reports) == 2 and all(not report.errors for report in reports)
+    assert len(finished) == 2 and all(not report.errors for report in finished)
     assert events == ["initialize", "mute", "restore", "uninitialize"] * 2
 
 
@@ -127,7 +127,7 @@ def test_cli_corrupt_settings_fail_before_runner_construction(engine_files, monk
     monkeypatch.setattr(paths, "migrate_legacy_data", mock.Mock())
     monkeypatch.setattr("xynclaim.settings.load_settings", mock.Mock(side_effect=ValueError("corrupt settings")))
     runner = mock.Mock()
-    runner.return_value.run.return_value = claimer.RunReport("test", "start", "end", 0, "owner", "test", 2, [], [])
+    runner.return_value.run.return_value = reports.RunReport("test", "start", "end", 0, "owner", "test", 2, [], [])
     monkeypatch.setattr(claimer, "DBOGRunner", runner)
     monkeypatch.setattr(sys, "argv", ["claimer", "--run", "--align", "--slots", "1,2"])
 
@@ -155,7 +155,7 @@ def test_ctrl_c_during_close_still_restores_audio_and_finishes_cleanup(run_envir
     pc_settings.release_display_awake.assert_called_once()
     assert runner.roblox_handle is None and runner.run_mutex is None
     assert any("KeyboardInterrupt" in error for error in report.errors)
-    claimer.save_report.assert_called_once()
+    reports.save_report.assert_called_once()
 
 
 def test_interrupted_audio_restore_still_attempts_the_other_sessions():

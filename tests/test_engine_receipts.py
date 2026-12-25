@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, errors
+from xynclaim import claim_state, errors, reports
 from test_core import bare_runner
 
 
@@ -63,7 +63,7 @@ def test_accepted_claim_survives_receipt_and_state_failures(run_environment, mon
         runner.save_diagnostic.assert_not_called()
     else:
         runner.save_diagnostic.assert_called_once_with("diagnostic", "slot_1_post_result_navigation")
-    claimer.save_report.assert_called_once()
+    reports.save_report.assert_called_once()
 
 
 def test_held_navigation_failure_stops_later_slots(run_environment):

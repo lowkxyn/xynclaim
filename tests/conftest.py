@@ -6,8 +6,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import engine as claimer
-from xynclaim import paths, pc_settings, roblox_window, vision, window_size
+from xynclaim import paths, pc_settings, reports, roblox_window, vision, window_size
 from test_core import bare_runner
 
 
@@ -44,7 +43,7 @@ def run_environment(monkeypatch, engine_files):
     monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=True))
     monkeypatch.setattr(window_size, "prepare_roblox_window", mock.Mock(return_value=(geometry, None)))
     monkeypatch.setattr(vision, "ScreenCapture", mock.Mock(side_effect=lambda _geometry: mock.Mock()))
-    monkeypatch.setattr(claimer, "save_report", mock.Mock())
+    monkeypatch.setattr(reports, "save_report", mock.Mock())
 
     def make_runner(**attrs):
         runner = bare_runner(
@@ -58,7 +57,7 @@ def run_environment(monkeypatch, engine_files):
         runner.attach_roblox_process = mock.Mock()
         runner.finish_launch = mock.Mock()
         runner.process_running = mock.Mock(return_value=False)
-        runner.process_slot = mock.Mock(side_effect=lambda slot: claimer.SlotResult(slot, "no_daily", None, 0.1))
+        runner.process_slot = mock.Mock(side_effect=lambda slot: reports.SlotResult(slot, "no_daily", None, 0.1))
         runner.return_to_main_menu = mock.Mock()
         runner.screenshot = mock.Mock(return_value="screen")
         runner.save_diagnostic = mock.Mock(return_value=engine_files / "diagnostic.png")

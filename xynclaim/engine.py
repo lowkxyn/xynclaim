@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -27,6 +27,7 @@ from xynclaim import (
     ocr,
     paths,
     pc_settings,
+    reports,
     roblox_window,
     server_access,
     vision,
@@ -42,6 +43,13 @@ from xynclaim.errors import (
     UnsafeGameState,
 )
 from xynclaim.pc_settings import GRAPHICS_BARS
+from xynclaim.reports import (
+    MAX_DIAGNOSTICS,
+    MAX_RECEIPTS,
+    PostClaimNavigationFailed,
+    RunReport,
+    SlotResult,
+)
 from xynclaim.roblox_window import (
     GAME_URI,
     ROBLOX_PROCESS,
@@ -52,8 +60,6 @@ from xynclaim.roblox_window import (
 from xynclaim.window_size import WindowRestore
 
 
-MAX_DIAGNOSTICS = 10
-MAX_RECEIPTS = 30
 # The "Daily reward" toast sits top-centre, above the still-open daily panel.
 RECEIPT_REGION = (55, 215, 640, 1290)  # top, bottom, left, right
 # Daily panel (post-October 2026 UI): the button reads "Claim Day N" and turns to
@@ -70,8 +76,6 @@ PRIVATE_CODE_FIELD = (633, 540)
 PRIVATE_JOIN_BUTTON = (633, 686)
 MENU_TRAVEL_TAB = (34, 598)
 TRAVEL_MAIN_MENU = (146, 484)
-MAX_RUN_REPORTS = 50
-MAX_HISTORY_BYTES = 5 * 1024 * 1024
 
 POLL_INTERVAL = 0.12
 # The new title sequence (loading art, then "Press Any Button") can take ~2.5 min.
@@ -84,70 +88,6 @@ WORLD_TIMEOUT = 90.0
 DAILY_GRACE_SECONDS = 10.0
 DAILY_SETTLE_STABLE_SAMPLES = 3
 DAILY_SETTLE_MIN_DWELL = 0.6
-
-
-def prune_report_files(pattern: str, keep: int) -> None:
-    files = sorted(
-        paths.REPORT_DIR.glob(pattern), key=lambda path: path.stat().st_mtime_ns, reverse=True
-    )
-    for path in files[keep:]:
-        path.unlink(missing_ok=True)
-
-
-def trim_history_file() -> None:
-    if not paths.HISTORY_PATH.exists() or paths.HISTORY_PATH.stat().st_size <= MAX_HISTORY_BYTES:
-        return
-    with paths.HISTORY_PATH.open("rb") as history:
-        history.seek(-MAX_HISTORY_BYTES, os.SEEK_END)
-        tail = history.read()
-    newline = tail.find(b"\n")
-    if newline >= 0:
-        tail = tail[newline + 1 :]
-    temporary = paths.HISTORY_PATH.with_name(f".{paths.HISTORY_PATH.name}.{os.getpid()}.tmp")
-    try:
-        temporary.write_bytes(tail)
-        os.replace(temporary, paths.HISTORY_PATH)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-@dataclass
-class SlotResult:
-    slot: int
-    status: str
-    day: int | None
-    seconds: float
-    reward: str | None = None
-    next_day: int | None = None
-    next_reward: str | None = None
-    received_reward: str | None = None
-    verification: str = "not_applicable"
-    receipt_image: str | None = None
-    server_route: str = "private"
-    detail: str = ""
-
-
-class PostClaimNavigationFailed(RuntimeError):
-    """Preserve a completed result when later work fails."""
-
-    def __init__(
-        self, result: SlotResult, error: Exception | KeyboardInterrupt, phase: str = "navigation"
-    ) -> None:
-        super().__init__(f"Post-result {phase} failed: {type(error).__name__}: {error}")
-        self.result = result
-
-
-@dataclass
-class RunReport:
-    app_version: str
-    started_utc: str
-    finished_utc: str
-    total_seconds: float
-    access_mode: str
-    server_profile: str
-    configured_slot_count: int
-    slots: list[SlotResult]
-    errors: list[str]
 
 
 class DBOGRunner:
@@ -422,7 +362,7 @@ class DBOGRunner:
         redacted[495:590, 380:890] = 0
         if not cv2.imwrite(str(path), redacted):
             raise OSError(f"Couldn't save diagnostic image to {path}")
-        prune_report_files("diagnostic_*.png", MAX_DIAGNOSTICS)
+        reports.prune_report_files("diagnostic_*.png", MAX_DIAGNOSTICS)
         return path
 
     def read_receipt_rewards(
@@ -455,7 +395,7 @@ class DBOGRunner:
         receipt = screen[top:bottom, left:right, :3]
         if not cv2.imwrite(str(path), receipt):
             raise OSError(f"Couldn't save receipt image to {path}")
-        prune_report_files("receipt_*.png", MAX_RECEIPTS)
+        reports.prune_report_files("receipt_*.png", MAX_RECEIPTS)
         return path
 
     def wait_for(
@@ -1648,7 +1588,7 @@ class DBOGRunner:
                     self.log(f"Slot {slot}: complete ({remaining} remaining)")
                 finally:
                     if self.results:
-                        save_partial_report(self.make_report(started_utc, started))
+                        reports.save_partial_report(self.make_report(started_utc, started))
                     if (index == len(self.slots) - 1 and sync_slots
                             and sync_slots <= self.sync_day_one_seen and not self.errors
                             and all(any(result.slot == selected and result.day == 1
@@ -1764,109 +1704,12 @@ class DBOGRunner:
 
         report = self.make_report(started_utc, started)
         try:
-            save_report(report)
+            reports.save_report(report)
         except OSError as error:
             message = f"Report could not be saved: {type(error).__name__}: {error}"
             report.errors.append(message)
             self.log(message)
         return report
-
-
-def render_text_report(report: RunReport) -> str:
-    lines = [
-        f"{APP_NAME} DBOG Daily Claimer run report",
-        f"Version:      {report.app_version}",
-        f"Server:       {report.server_profile} ({report.access_mode})",
-        f"Slot count:   {report.configured_slot_count}",
-        f"Started UTC:  {report.started_utc}",
-        f"Finished UTC: {report.finished_utc}",
-        f"Total time:   {report.total_seconds:.2f}s",
-        "",
-    ]
-    for slot in report.slots:
-        if slot.status == "claimed_unverified":
-            summary = (
-                f"CLAIMED (UNVERIFIED) Day {slot.day}: expected {slot.reward}; "
-                f"next Day {slot.next_day}: {slot.next_reward}"
-            )
-        elif slot.status == "claimed_verified":
-            summary = (
-                f"CLAIMED Day {slot.day}: received {slot.received_reward}; "
-                f"next Day {slot.next_day}: {slot.next_reward}"
-            )
-        elif slot.status == "claimed_global_locked":
-            summary = (
-                f"CLAIMED Day {slot.day}: GLOBAL REWARD LOCKED; "
-                f"received {slot.received_reward}, expected {slot.reward}; "
-                f"next Day {slot.next_day}: {slot.next_reward}"
-            )
-        elif slot.status == "no_daily":
-            if slot.day:
-                summary = (
-                    f"NO DAILY; last recorded Day {slot.day}: {slot.reward}; "
-                    f"next Day {slot.next_day}: {slot.next_reward}"
-                )
-            else:
-                summary = "NO DAILY; streak day not recorded yet"
-        elif slot.status == "inspected":
-            summary = f"INSPECTED Day {slot.day}: {slot.reward} (not claimed)"
-        elif slot.status == "held":
-            summary = f"HELD — {slot.detail}"
-        elif slot.status == "not_attempted":
-            summary = f"NOT ATTEMPTED — {slot.detail}"
-        elif slot.status == "slot_missing":
-            summary = f"SLOT NOT AVAILABLE — {slot.detail}"
-        elif slot.status == "server_code_invalid":
-            summary = f"SERVER CODE REJECTED — {slot.detail}"
-        else:
-            summary = f"FAILED — {slot.detail}"
-        if slot.server_route == "public_fallback":
-            summary += " [PUBLIC FALLBACK]"
-        lines.append(f"Slot {slot.slot:>2}: {summary} ({slot.seconds:.2f}s)")
-    if report.errors:
-        lines.extend(["", "Errors:", *[f"- {error}" for error in report.errors]])
-    return "\n".join(lines) + "\n"
-
-
-def partial_report_path(report: RunReport) -> Path:
-    stamp = re.sub(r"[^a-zA-Z0-9_-]", "_", report.started_utc)
-    return paths.REPORT_DIR / f"partial_run_{stamp}.json"
-
-
-def save_partial_report(report: RunReport) -> None:
-    """Keep completed slots durable without adding a second run to history."""
-    paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    payload = asdict(report)
-    payload["in_progress"] = True
-    with paths.exclusive_file_lock(paths.REPORT_DIR / ".reports.lock"):
-        paths.atomic_write_text(partial_report_path(report), json.dumps(payload, indent=2) + "\n")
-
-
-def save_report(report: RunReport) -> tuple[Path, Path]:
-    paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-    json_path = paths.REPORT_DIR / f"run_{stamp}.json"
-    text_path = paths.REPORT_DIR / f"run_{stamp}.txt"
-
-    payload = asdict(report)
-    with paths.exclusive_file_lock(paths.REPORT_DIR / ".reports.lock"):
-        paths.atomic_write_text(json_path, json.dumps(payload, indent=2) + "\n")
-        paths.atomic_write_text(text_path, render_text_report(report))
-        with paths.exclusive_file_lock(paths.HISTORY_LOCK_PATH):
-            with paths.HISTORY_PATH.open("a+b") as history:
-                if history.tell():
-                    history.seek(-1, os.SEEK_END)
-                    if history.read(1) != b"\n":
-                        history.write(b"\n")
-                history.write(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
-                history.flush()
-                os.fsync(history.fileno())
-            trim_history_file()
-            partial_report_path(report).unlink(missing_ok=True)
-        prune_report_files("run_*.json", MAX_RUN_REPORTS)
-        prune_report_files("run_*.txt", MAX_RUN_REPORTS)
-        prune_report_files("partial_run_*.json", MAX_RUN_REPORTS)
-    return json_path, text_path
 
 
 def parse_slots(value: str) -> list[int]:

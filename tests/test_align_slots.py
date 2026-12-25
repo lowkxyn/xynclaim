@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, vision
+from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, reports, vision
 from xynclaim.settings import (
     SettingsError, default_settings, load_settings, save_settings,
     order_sequence_slots, plan_sequence_claims, recorded_day_today,
@@ -165,7 +165,7 @@ def test_unknown_target_claims_and_explains_why(monkeypatch):
 
 
 def test_chain_waits_if_target_was_held(monkeypatch):
-    runner = panel_runner(results=[engine.SlotResult(1, "held", 6, 0)])
+    runner = panel_runner(results=[reports.SlotResult(1, "held", 6, 0)])
     monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     with pytest.raises(errors.SlotHeld, match="target skipped today"):
         runner.process_slot(2)
@@ -190,7 +190,7 @@ def test_bridge_start_and_api_shapes(tmp_path, monkeypatch):
     monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setattr(api, "_all_history", lambda: [])
     runner = mock.Mock(results=[])
-    runner.run.return_value = engine.RunReport("test", "start", "end", 0, "owner", "private", 3, [], [])
+    runner.run.return_value = reports.RunReport("test", "start", "end", 0, "owner", "private", 3, [], [])
     with mock.patch.object(engine, "DBOGRunner", return_value=runner) as constructor:
         started = api.start_run({"slot_count": 3, "slots": [3, 2, 1]})
         api._worker.join(2)
@@ -217,7 +217,7 @@ def test_bridge_rejects_invalid_plan_without_writing(tmp_path, payload):
 def test_in_run_target_without_a_claim_does_not_use_yesterdays_prediction(monkeypatch):
     logged = []
     runner = panel_runner(day=1, slots=[1, 2], log=logged.append,
-                          results=[engine.SlotResult(1, "no_daily", None, 0)])
+                          results=[reports.SlotResult(1, "no_daily", None, 0)])
     previous = datetime.now(timezone.utc) - timedelta(days=1)
     monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"1": observed(9, previous)})
     monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
@@ -226,7 +226,7 @@ def test_in_run_target_without_a_claim_does_not_use_yesterdays_prediction(monkey
 
 
 def test_unreadable_held_target_does_not_permanently_block_followers(monkeypatch):
-    runner = panel_runner(day=1, slots=[1, 2], results=[engine.SlotResult(1, "held", None, 0)])
+    runner = panel_runner(day=1, slots=[1, 2], results=[reports.SlotResult(1, "held", None, 0)])
     monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 1
@@ -273,7 +273,7 @@ def test_bridge_keeps_user_order_without_dependencies(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "_settings", lambda: settings)
     monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     runner = mock.Mock(results=[])
-    runner.run.return_value = engine.RunReport("test", "start", "end", 0, "owner", "private", 4, [], [])
+    runner.run.return_value = reports.RunReport("test", "start", "end", 0, "owner", "private", 4, [], [])
     with mock.patch.object(engine, "DBOGRunner", return_value=runner) as constructor:
         started = api.start_run({"slot_count": 4, "slots": [4, 2, 1, 4]})
         api._worker.join(2)

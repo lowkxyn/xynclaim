@@ -5,8 +5,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import engine as claimer
-from xynclaim import claim_state, errors, paths
+from xynclaim import claim_state, errors, paths, reports
 from test_core import bare_runner
 from xynclaim.history import read_history
 
@@ -71,16 +70,16 @@ def test_healthy_advanced_panel_preserves_the_pending_attempt_time(engine_files)
 def test_truncated_history_tail_cannot_swallow_the_next_report(engine_files, tail):
     previous = {"started_utc": "previous", "slots": []}
     paths.HISTORY_PATH.write_bytes(json.dumps(previous).encode() + b"\n" + tail)
-    report = claimer.RunReport("test", "new", "end", 1, "owner", "test", 1, [], [])
+    report = reports.RunReport("test", "new", "end", 1, "owner", "test", 1, [], [])
 
-    claimer.save_report(report)
+    reports.save_report(report)
 
     assert [record["started_utc"] for record in read_history(paths.HISTORY_PATH)] == ["previous", "new"]
 
 
 def test_ctrl_c_saves_already_completed_slots(run_environment):
     runner = run_environment()
-    runner.process_slot.side_effect = [claimer.SlotResult(1, "claimed_unverified", 5, 1), KeyboardInterrupt()]
+    runner.process_slot.side_effect = [reports.SlotResult(1, "claimed_unverified", 5, 1), KeyboardInterrupt()]
 
     try:
         report = runner.run()
@@ -88,7 +87,7 @@ def test_ctrl_c_saves_already_completed_slots(run_environment):
         pytest.fail("Ctrl+C skipped the completed-slot report")
 
     assert [slot.status for slot in report.slots] == ["claimed_unverified", "not_attempted"]
-    claimer.save_report.assert_called_once_with(report)
+    reports.save_report.assert_called_once_with(report)
 
 
 def test_completed_slot_is_durable_before_the_next_slot_can_crash(run_environment):
@@ -97,7 +96,7 @@ def test_completed_slot_is_durable_before_the_next_slot_can_crash(run_environmen
 
     def process(slot):
         if slot == 1:
-            return claimer.SlotResult(1, "claimed_unverified", 5, 1)
+            return reports.SlotResult(1, "claimed_unverified", 5, 1)
         observed.extend(read_history(paths.HISTORY_PATH))
         raise SystemExit("simulated process exit")
 
@@ -139,32 +138,32 @@ def test_maximum_day_hold_preserves_public_fallback_route(monkeypatch):
 
 
 def test_partial_checkpoint_updates_then_promotes_without_counting_twice(engine_files):
-    report = claimer.RunReport(
+    report = reports.RunReport(
         "test", "2026-09-30T01:20:00+00:00", "2026-09-30T01:21:00+00:00", 60,
-        "owner", "test", 2, [claimer.SlotResult(1, "claimed_unverified", 5, 1)], [],
+        "owner", "test", 2, [reports.SlotResult(1, "claimed_unverified", 5, 1)], [],
     )
-    claimer.save_partial_report(report)
-    report.slots.append(claimer.SlotResult(2, "claimed_verified", 5, 1))
-    claimer.save_partial_report(report)
+    reports.save_partial_report(report)
+    report.slots.append(reports.SlotResult(2, "claimed_verified", 5, 1))
+    reports.save_partial_report(report)
     records = read_history(paths.HISTORY_PATH)
     assert len(records) == 1 and len(records[0]["slots"]) == 2
     assert len(list(engine_files.glob("partial_run_*.json"))) == 1
 
-    claimer.save_report(report)
+    reports.save_report(report)
 
     records = read_history(paths.HISTORY_PATH)
     assert len(records) == 1 and len(records[0]["slots"]) == 2
     assert not list(engine_files.glob("partial_run_*.json"))
     assert "in_progress" not in records[0]
     # A failed checkpoint deletion after finalization must not double totals.
-    claimer.save_partial_report(report)
+    reports.save_partial_report(report)
     assert len(read_history(paths.HISTORY_PATH)) == 1
 
 
 def test_checkpoint_write_failure_stops_before_another_slot(run_environment, monkeypatch):
     runner = run_environment()
-    runner.process_slot.side_effect = lambda slot: claimer.SlotResult(slot, "claimed_unverified", 5, 1)
-    monkeypatch.setattr(claimer, "save_partial_report", mock.Mock(side_effect=OSError("checkpoint disk full")))
+    runner.process_slot.side_effect = lambda slot: reports.SlotResult(slot, "claimed_unverified", 5, 1)
+    monkeypatch.setattr(reports, "save_partial_report", mock.Mock(side_effect=OSError("checkpoint disk full")))
 
     report = runner.run()
 
@@ -175,31 +174,31 @@ def test_checkpoint_write_failure_stops_before_another_slot(run_environment, mon
 
 def test_partial_checkpoint_redacts_private_code_before_persisting(run_environment):
     runner = run_environment(server_code="private-code", slots=[1])
-    runner.process_slot.side_effect = lambda slot: claimer.SlotResult(
+    runner.process_slot.side_effect = lambda slot: reports.SlotResult(
         slot, "held", 5, 1, detail="cannot use private-code",
     )
     runner.errors.append("private-code was rejected")
 
     report = runner.run()
 
-    payload = claimer.partial_report_path(report).read_text(encoding="utf-8")
+    payload = reports.partial_report_path(report).read_text(encoding="utf-8")
     assert "private-code" not in payload and "[REDACTED]" in payload
 
 
 def test_failed_atomic_checkpoint_replace_keeps_the_previous_complete_record(engine_files, monkeypatch):
-    report = claimer.RunReport(
+    report = reports.RunReport(
         "test", "2026-09-30T01:20:00+00:00", "2026-09-30T01:21:00+00:00", 60,
-        "owner", "test", 2, [claimer.SlotResult(1, "claimed_unverified", 5, 1)], [],
+        "owner", "test", 2, [reports.SlotResult(1, "claimed_unverified", 5, 1)], [],
     )
-    claimer.save_partial_report(report)
-    before = claimer.partial_report_path(report).read_bytes()
-    report.slots.append(claimer.SlotResult(2, "claimed_unverified", 5, 1))
+    reports.save_partial_report(report)
+    before = reports.partial_report_path(report).read_bytes()
+    report.slots.append(reports.SlotResult(2, "claimed_unverified", 5, 1))
     monkeypatch.setattr(os, "replace", mock.Mock(side_effect=OSError("replace denied")))
 
     with pytest.raises(OSError, match="replace denied"):
-        claimer.save_partial_report(report)
+        reports.save_partial_report(report)
 
-    assert claimer.partial_report_path(report).read_bytes() == before
+    assert reports.partial_report_path(report).read_bytes() == before
     assert not list(engine_files.glob("*.tmp"))
 
 

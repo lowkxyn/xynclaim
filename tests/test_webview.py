@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from xynclaim import claim_state, engine, paths
+from xynclaim import claim_state, engine, paths, reports
 from xynclaim import bridge
 from xynclaim.settings import default_settings, load_settings, save_settings
 
@@ -41,7 +41,7 @@ class WebviewAPITests(unittest.TestCase):
 
     def test_start_run_applies_sequence_modes_and_clears_shared_secret_after_finish(self):
         api = self.make_api()
-        report = engine.RunReport("test", "start", "finish", 1.0, "shared", "TOPSECRET", 2, [], [])
+        report = reports.RunReport("test", "start", "finish", 1.0, "shared", "TOPSECRET", 2, [], [])
         runner = mock.MagicMock()
         runner.run.return_value = report
         modes = dict(default_settings().sequence_modes)
@@ -79,7 +79,7 @@ class WebviewAPITests(unittest.TestCase):
         validating = threading.Barrier(2)
         release_run = threading.Event()
         runner_started = threading.Event()
-        report = engine.RunReport("test", "start", "finish", 1.0, "owner", "private", 1, [], [])
+        report = reports.RunReport("test", "start", "finish", 1.0, "owner", "private", 1, [], [])
         runner = mock.MagicMock()
         runner.run.side_effect = lambda: release_run.wait(2) and report
         errors = []
@@ -133,7 +133,7 @@ class WebviewAPITests(unittest.TestCase):
 
     def test_elapsed_freezes_when_run_finishes(self):
         api = self.make_api()
-        report = engine.RunReport("test", "start", "finish", 65.0, "owner", "private", 1, [], [])
+        report = reports.RunReport("test", "start", "finish", 65.0, "owner", "private", 1, [], [])
         runner = mock.MagicMock()
         runner.run.return_value = report
         with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
@@ -148,7 +148,7 @@ class WebviewAPITests(unittest.TestCase):
     def test_failed_run_keeps_elapsed_and_finished_live_results(self):
         api = self.make_api()
         runner = mock.MagicMock()
-        runner.results = [engine.SlotResult(1, "claimed_verified", 3, 10, received_reward="1x Holy Water")]
+        runner.results = [reports.SlotResult(1, "claimed_verified", 3, 10, received_reward="1x Holy Water")]
 
         def run():
             api._started_at = time.monotonic() - 65
@@ -236,8 +236,8 @@ class WebviewAPITests(unittest.TestCase):
 
     def test_new_run_clears_previous_report_elapsed_and_live_results(self):
         api = self.make_api()
-        result = engine.SlotResult(1, "claimed_verified", 3, 10, received_reward="10 Zeni")
-        report = engine.RunReport("test", "start", "finish", 65.0, "owner", "private", 2, [result], [])
+        result = reports.SlotResult(1, "claimed_verified", 3, 10, received_reward="10 Zeni")
+        report = reports.RunReport("test", "start", "finish", 65.0, "owner", "private", 2, [result], [])
         first = mock.MagicMock(results=[result])
         first.run.return_value = report
         constructing = threading.Event()

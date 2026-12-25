@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, vision
-from xynclaim.engine import save_report as save_run_report
+from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, reports, vision
+from xynclaim.reports import save_report as save_run_report
 from xynclaim.settings import SettingsError, default_settings, load_settings, save_settings, plan_sequence_claims, validate_sequence
 from test_align_slots import panel_runner
 
@@ -76,9 +76,9 @@ def run_with_panels(run_environment, monkeypatch, days, modes=None):
 
 def test_second_pass_replaces_holds_in_reports_and_history(run_environment, monkeypatch, engine_files):
     runner = run_with_panels(run_environment, monkeypatch, {2: 1, 3: 1, 5: 1})
-    monkeypatch.setattr(engine, "save_report", save_run_report)
+    monkeypatch.setattr(reports, "save_report", save_run_report)
     partials = []
-    monkeypatch.setattr(engine, "save_partial_report", lambda report: partials.append(
+    monkeypatch.setattr(reports, "save_partial_report", lambda report: partials.append(
         [(result.slot, result.status) for result in report.slots]))
     report = runner.run()
     assert runner.process_slot.call_args_list == [mock.call(slot) for slot in [2, 3, 5, 2, 3]]
@@ -104,7 +104,7 @@ def test_no_second_pass_without_every_sync_slot_ready(run_environment, monkeypat
                 runner.sync_day_one_seen.add(3)
                 raise RuntimeError("failed after reading")
             if outcome == "no_daily":
-                return engine.SlotResult(3, "no_daily", None, 0)
+                return reports.SlotResult(3, "no_daily", None, 0)
         result = process(slot)
         return result
     runner.process_slot = mock.Mock(side_effect=visit)
@@ -265,7 +265,7 @@ def test_stop_after_recorded_revisit_preserves_claim(run_environment, monkeypatc
     def save_partial(report):
         if runner.process_slot.call_count == 4:
             raise error()
-    monkeypatch.setattr(engine, "save_partial_report", save_partial)
+    monkeypatch.setattr(reports, "save_partial_report", save_partial)
     report = runner.run()
     assert [result.status for result in report.slots] == [
         "claimed_unverified", "not_attempted", "claimed_unverified"]

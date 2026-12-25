@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, errors, mouse_keyboard, roblox_window
+from xynclaim import claim_state, errors, mouse_keyboard, reports, roblox_window
 from xynclaim.bridge import XynClaimAPI
 
 ROBLOX = 100
@@ -177,7 +177,7 @@ def test_manual_and_scheduled_runs_both_stop_when_you_tab_out(tmp_path):
         api = XynClaimAPI(tmp_path / f"settings-{scheduled}.json")
         api._scheduled = scheduled
         runner = mock.MagicMock()
-        runner.run.return_value = claimer.RunReport("test", "start", "finish", 1.0, "owner", "", 1, [], [])
+        runner.run.return_value = reports.RunReport("test", "start", "finish", 1.0, "owner", "", 1, [], [])
         with mock.patch("xynclaim.bridge.load_settings", return_value=replace(default_settings())), mock.patch.object(
             claim_state, "load_claim_state", return_value={}
         ), mock.patch.object(claimer, "DBOGRunner", return_value=runner) as runner_type:

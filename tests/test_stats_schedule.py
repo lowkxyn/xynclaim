@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from xynclaim import claim_state, engine, paths
+from xynclaim import claim_state, engine, paths, reports
 from xynclaim import app as xynclaim_app
 from xynclaim import schedule
 from xynclaim.settings import default_settings, load_settings, save_settings
@@ -97,7 +97,7 @@ def test_run_prefs_round_trip_and_old_file(tmp_path):
 
 def test_scheduled_day1_uses_existing_hold_mode(tmp_path):
     api = XynClaimAPI(tmp_path / "settings.json")
-    report = engine.RunReport("test", "start", "finish", 1.0, "owner", "private", 2, [], [])
+    report = reports.RunReport("test", "start", "finish", 1.0, "owner", "private", 2, [], [])
     runner = mock.MagicMock()
     runner.run.return_value = report
     with mock.patch.object(claim_state, "load_claim_state", return_value={

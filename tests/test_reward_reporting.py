@@ -9,8 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from xynclaim import engine as claimer
-from xynclaim import claim_state, errors
+from xynclaim import claim_state, errors, reports
 from xynclaim import summary
 from xynclaim import ocr as reward_reader
 from test_core import bare_runner
@@ -192,10 +191,10 @@ def test_reader_fault_does_not_fail_the_slot():
 
 
 def test_text_report_shows_the_received_reward():
-    slot = claimer.SlotResult(slot=2, status="claimed_verified", day=2, seconds=1.0,
+    slot = reports.SlotResult(slot=2, status="claimed_verified", day=2, seconds=1.0,
                               reward="Zeni (Level Ã— 25)", next_day=3, next_reward="x",
                               received_reward="31,250 Zeni")
-    lines = claimer.render_text_report(mock.Mock(
+    lines = reports.render_text_report(mock.Mock(
         app_version="1", server_profile="p", access_mode="owner", configured_slot_count=12,
         started_utc="s", finished_utc="f", total_seconds=1.0, slots=[slot], errors=[],
     ))
@@ -246,8 +245,8 @@ def test_next_day_shows_the_reward_when_aligned_and_the_spread_when_not():
 
 
 def test_fields_add_up_errors_and_time_across_reports():
-    reports = [{"errors": ["a"], "total_seconds": 60}, {"errors": [], "total_seconds": 120}]
-    fields = summary.embed_fields([slot(1, "claimed_verified", 2, next_day=3)], reports)
+    finished = [{"errors": ["a"], "total_seconds": 60}, {"errors": [], "total_seconds": 120}]
+    fields = summary.embed_fields([slot(1, "claimed_verified", 2, next_day=3)], finished)
     assert fields["Errors"] == "1"
     assert fields["Duration"] == "3.0 min"
 
@@ -271,8 +270,8 @@ def test_reports_since_skips_older_and_unreadable_files(tmp_path):
     os.utime(old, (before, before))
     os.utime(new, (after, after))
     os.utime(broken, (after, after))
-    reports = summary.reports_since(tmp_path, started)
-    assert reports == [{"slots": [slot(1, "claimed_verified", 3)]}]
+    finished = summary.reports_since(tmp_path, started)
+    assert finished == [{"slots": [slot(1, "claimed_verified", 3)]}]
 
 
 @pytest.mark.parametrize("lines, expected", [

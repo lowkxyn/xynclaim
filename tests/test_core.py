@@ -18,6 +18,7 @@ from xynclaim import (
     mouse_keyboard,
     paths,
     pc_settings,
+    reports,
     roblox_window,
     server_access,
     vision,
@@ -217,7 +218,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(len(list(root.glob("claim_state.corrupt_*.json"))), 1)
 
     def test_report_history_is_append_only_and_has_no_code_field(self):
-        report = claimer.RunReport(
+        report = reports.RunReport(
             app_version="test",
             started_utc="start",
             finished_utc="finish",
@@ -226,7 +227,7 @@ class PersistenceTests(unittest.TestCase):
             server_profile="Friend server",
             configured_slot_count=1,
             slots=[
-                claimer.SlotResult(
+                reports.SlotResult(
                     slot=1,
                     status="claimed_unverified",
                     day=1,
@@ -242,8 +243,8 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
                 paths, "HISTORY_PATH", root / "history.jsonl"
             ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
-                claimer.save_report(report)
-                claimer.save_report(report)
+                reports.save_report(report)
+                reports.save_report(report)
                 history = (root / "history.jsonl").read_text(encoding="utf-8").splitlines()
 
             self.assertEqual(len(history), 2)
@@ -301,7 +302,7 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(quarantined[0].read_bytes(), b'{"slot": "\xff"}')
 
     def test_report_text_file_marks_reward_as_unverified(self):
-        report = claimer.RunReport(
+        report = reports.RunReport(
             app_version="test",
             started_utc="start",
             finished_utc="finish",
@@ -310,7 +311,7 @@ class PersistenceTests(unittest.TestCase):
             server_profile="My private server",
             configured_slot_count=1,
             slots=[
-                claimer.SlotResult(
+                reports.SlotResult(
                     slot=1,
                     status="claimed_unverified",
                     day=7,
@@ -329,7 +330,7 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
                 paths, "HISTORY_PATH", root / "history.jsonl"
             ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
-                json_path, text_path = claimer.save_report(report)
+                json_path, text_path = reports.save_report(report)
                 text = text_path.read_text(encoding="utf-8")
                 payload = json.loads(json_path.read_text(encoding="utf-8"))
 
@@ -339,7 +340,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(payload["slots"][0]["verification"], "unverified")
 
     def test_report_files_are_atomically_replaced_without_temporary_files(self):
-        report = claimer.RunReport(
+        report = reports.RunReport(
             app_version="test",
             started_utc="start",
             finished_utc="finish",
@@ -355,7 +356,7 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
                 paths, "HISTORY_PATH", root / "history.jsonl"
             ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
-                json_path, text_path = claimer.save_report(report)
+                json_path, text_path = reports.save_report(report)
 
             self.assertTrue(json_path.is_file())
             self.assertTrue(text_path.is_file())
@@ -631,7 +632,7 @@ class ProcessSlotTests(unittest.TestCase):
         with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             claim_state, "update_claim_state"
         ), mock.patch("time.sleep"), self.assertRaises(
-            claimer.PostClaimNavigationFailed
+            reports.PostClaimNavigationFailed
         ) as context:
             runner.process_slot(1)
 
@@ -650,7 +651,7 @@ class ProcessSlotTests(unittest.TestCase):
 
         with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             claim_state, "update_claim_state"
-        ) as update_state, mock.patch("time.sleep"), self.assertRaises(claimer.PostClaimNavigationFailed) as caught:
+        ) as update_state, mock.patch("time.sleep"), self.assertRaises(reports.PostClaimNavigationFailed) as caught:
             runner.process_slot(1)
 
         update_state.assert_called_once_with(1, 5)
@@ -683,7 +684,7 @@ class ProcessSlotTests(unittest.TestCase):
         runner.return_to_main_menu = mock.MagicMock(side_effect=TimeoutError("travel menu stayed open"))
 
         with mock.patch.object(claim_state, "load_claim_state", return_value={}), self.assertRaises(
-            claimer.PostClaimNavigationFailed
+            reports.PostClaimNavigationFailed
         ) as context:
             runner.process_slot(1)
 
@@ -831,7 +832,7 @@ class AppendUnattemptedTests(unittest.TestCase):
     def test_marks_only_slots_not_already_recorded(self):
         runner = bare_runner(
             slots=[1, 2, 3],
-            results=[claimer.SlotResult(slot=1, status="claimed_unverified", day=1, seconds=1.0)],
+            results=[reports.SlotResult(slot=1, status="claimed_unverified", day=1, seconds=1.0)],
         )
         runner.append_unattempted("Run stopped by user")
         statuses = {result.slot: result.status for result in runner.results}
@@ -863,7 +864,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         runner.process_slot = mock.MagicMock(
             side_effect=[
                 errors.SlotUnavailable("Slot 1 stayed unavailable after selection"),
-                claimer.SlotResult(slot=2, status="no_daily", day=None, seconds=0.1),
+                reports.SlotResult(slot=2, status="no_daily", day=None, seconds=0.1),
             ]
         )
 
@@ -873,7 +874,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             vision, "ScreenCapture", return_value=mock.MagicMock()
-        ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
+        ), mock.patch.object(reports, "save_report"), mock.patch.object(reports, "save_partial_report"):
             report = runner.run()
 
         self.assertEqual([result.status for result in report.slots], ["slot_missing", "no_daily"])
@@ -881,7 +882,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
 
     def test_post_claim_navigation_failure_preserves_result_and_stops_later_slots(self):
         geometry = roblox_window.RobloxGeometry(hwnd=100, left=0, top=0, width=1920, height=1080)
-        preserved = claimer.SlotResult(slot=1, status="claimed_unverified", day=5, seconds=1.0)
+        preserved = reports.SlotResult(slot=1, status="claimed_unverified", day=5, seconds=1.0)
         runner = bare_runner(
             slots=[1, 2],
             geometry=geometry,
@@ -900,7 +901,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         runner.finish_launch = mock.MagicMock()
         runner.process_running = mock.MagicMock(return_value=False)
         runner.process_slot = mock.MagicMock(
-            side_effect=claimer.PostClaimNavigationFailed(preserved, TimeoutError("travel menu stayed open"))
+            side_effect=reports.PostClaimNavigationFailed(preserved, TimeoutError("travel menu stayed open"))
         )
         runner.screenshot = mock.MagicMock(return_value="failure-screen")
         runner.save_diagnostic = mock.MagicMock(return_value=Path("navigation.png"))
@@ -911,7 +912,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             vision, "ScreenCapture", return_value=mock.MagicMock()
-        ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
+        ), mock.patch.object(reports, "save_report"), mock.patch.object(reports, "save_partial_report"):
             report = runner.run()
 
         self.assertEqual([result.status for result in report.slots], ["claimed_unverified", "not_attempted"])
