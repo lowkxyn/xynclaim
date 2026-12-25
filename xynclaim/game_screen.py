@@ -50,8 +50,7 @@ class GameScreen:
         self.check_stopped()
 
     def click(
-        self, x: int, y: int, clicks: int = 1, cleanup: bool = False,
-        before_button_send: Callable[[], None] | None = None,
+        self, x: int, y: int, cleanup: bool = False, before_button_send: Callable[[], None] | None = None
     ) -> None:
         focus_guard = self.require_focus if cleanup else self.normal_input_guard
 
@@ -69,10 +68,7 @@ class GameScreen:
                     )
 
         click_guard()
-        if before_button_send is None:
-            self.input.click(x, y, click_guard, clicks)
-        else:
-            self.input.click(x, y, click_guard, clicks, before_button_send=before_button_send)
+        self.input.click(x, y, click_guard, before_button_send)
 
     def tap(self, key: str, modifier: str | None = None) -> None:
         self.normal_input_guard()
@@ -181,14 +177,9 @@ class GameScreen:
         raise TimeoutError(f"{name} never disappeared")
 
     def click_transition(
-        self,
-        x: int,
-        y: int,
-        target: str,
-        timeout: float,
-        source: str,
-        clicks: int = 1,
+        self, x: int, y: int, target: str, timeout: float, source: str
     ) -> tuple[np.ndarray, float]:
+        """Click something on one screen (source) that opens another (target). Three tries."""
         for attempt in range(3):
             before_click = self.screenshot()
             target_visible, target_score = self.detector.matches(
@@ -210,7 +201,7 @@ class GameScreen:
                     f"Neither {source} nor {target} was visible before click "
                     f"{attempt + 1}; refusing input"
                 )
-            self.click(x, y, clicks)
+            self.click(x, y)
             try:
                 return self.wait_for(target, timeout)
             except TimeoutError:
@@ -222,49 +213,15 @@ class GameScreen:
                 raise
         raise AssertionError("unreachable")
 
-    def click_until_gone(
-        self,
-        x: int,
-        y: int,
-        source: str,
-        timeout: float,
-        clicks: int = 1,
-        before_first_click: Callable[[], None] | None = None,
-        on_input_not_sent: Callable[[], None] | None = None,
-        validate_source: Callable[[np.ndarray], None] | None = None,
-        retry: bool = True,
-    ) -> bool:
-        clicked = False
-        button_attempted = False
-
-        def before_button_send() -> None:
-            nonlocal button_attempted
-            button_attempted = True
-
-        for attempt in range(2 if retry else 1):
-            before_click = self.screenshot()
-            source_visible, _ = self.detector.matches(before_click, source)
-            if not source_visible:
-                return clicked
-            if validate_source is not None:
-                validate_source(before_click)
+    def click_until_gone(self, x: int, y: int, source: str, timeout: float) -> None:
+        """Click something that makes this screen go away. Two tries."""
+        for attempt in range(2):
+            if not self.detector.matches(self.screenshot(), source)[0]:
+                return
+            self.click(x, y)
             try:
-                if attempt == 0 and before_first_click is not None:
-                    before_first_click()
-                if on_input_not_sent is None:
-                    self.click(x, y, clicks)
-                else:
-                    self.click(x, y, clicks, before_button_send=before_button_send)
-            except (Exception, KeyboardInterrupt):
-                if not clicked and not button_attempted and on_input_not_sent is not None:
-                    on_input_not_sent()
-                raise
-            clicked = True
-            try:
-                self.wait_until_gone(source, timeout)
-                return True
+                return self.wait_until_gone(source, timeout)
             except TimeoutError:
-                if attempt == 0 and retry:
-                    self.log(f"{source} needs a confirmation click — retrying once")
-                    continue
-                raise
+                if attempt:
+                    raise
+                self.log(f"{source} needs a confirmation click — retrying once")

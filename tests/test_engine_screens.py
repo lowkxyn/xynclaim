@@ -113,7 +113,7 @@ def test_first_click_waits_for_a_source_menu_that_is_still_fading_in():
     assert runner.click_transition(715, 330, "server_menu", 0.8, "slot_select") == ("destinations", 0.9)
 
     runner.wait_for_either.assert_called_once_with("server_menu", "slot_select", game_screen.SOURCE_SETTLE_SECONDS)
-    runner.click.assert_called_once_with(715, 330, 1)
+    runner.click.assert_called_once_with(715, 330)
 
 
 def test_flash_after_the_preview_click_waits_for_the_slot_list_and_clicks_again(fake_clock):

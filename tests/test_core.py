@@ -499,7 +499,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
             runner.click(1420, 625)
 
         process_at_point.assert_called_once_with(1430, 645)
-        runner.input.click.assert_called_once_with(1420, 625, mock.ANY, 1)
+        runner.input.click.assert_called_once_with(1420, 625, mock.ANY, None)
         runner.stop_event.set()
         with self.assertRaises(errors.RunStopped):
             runner.input.click.call_args.args[2]()
@@ -1048,7 +1048,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.click_until_gone(*menus.DAILY_BACK_BUTTON, "daily_rewards", 5.0)
 
-        runner.click.assert_called_once_with(*menus.DAILY_BACK_BUTTON, 1)
+        runner.click.assert_called_once_with(*menus.DAILY_BACK_BUTTON)
 
     def test_pending_callback_runs_only_after_fresh_source_guard(self):
         events: list[str] = []
@@ -1423,7 +1423,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         with self.assertRaises(errors.UnsafeGameState):
             runner.click_transition(960, 970, "slot_select", 1.0, "main_menu")
 
-        runner.click.assert_called_once_with(960, 970, 1)
+        runner.click.assert_called_once_with(960, 970)
 
     def test_settled_daily_screen_needs_three_samples_and_minimum_dwell(self):
         runner = bare_runner()

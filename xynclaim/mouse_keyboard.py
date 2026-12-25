@@ -138,7 +138,7 @@ class DirectInput:
             )
 
     def click(
-        self, x: int, y: int, focus_guard: Callable[[], None], clicks: int = 1,
+        self, x: int, y: int, focus_guard: Callable[[], None],
         before_button_send: Callable[[], None] | None = None,
     ) -> None:
         focus_guard()
@@ -149,40 +149,37 @@ class DirectInput:
             raise FocusLost("Roblox couldn't be focused for input")
         # A window that just came to the front drops the first click for a moment.
         time.sleep(0.1 if already_in_front else 0.4)
-        for click_index in range(clicks):
-            focus_guard()
-            if self.geometry is None or roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
-                raise RuntimeError("Roblox client geometry changed before input")
+        focus_guard()
+        if roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
+            raise RuntimeError("Roblox client geometry changed before input")
 
-            while True:
-                pauses = self.pauses
-                self._aim(x, y)
-                # Button-only packets are required on negative-origin monitors.
-                focus_guard()
-                # A focus pause let the user move the mouse, so aim again before pressing.
-                if self.pauses == pauses:
-                    break
-            if before_button_send is not None:
-                before_button_send()
+        while True:
+            pauses = self.pauses
+            self._aim(x, y)
+            focus_guard()
+            # A focus pause let the user move the mouse, so aim again before pressing.
+            if self.pauses == pauses:
+                break
+        if before_button_send is not None:
+            before_button_send()
+        try:
+            # Only the button, no position: monitors left of the main one need it that way.
+            self._send_mouse_events(
+                (self.Input * 2)(
+                    self._plain_mouse_event(self.MOUSEEVENTF_LEFTDOWN),
+                    self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP),
+                )
+            )
+        except (Exception, KeyboardInterrupt):
+            # A partial packet can leave the button down; release without another press.
             try:
                 self._send_mouse_events(
-                    (self.Input * 2)(
-                        self._plain_mouse_event(self.MOUSEEVENTF_LEFTDOWN),
-                        self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP),
-                    )
+                    (self.Input * 1)(self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP))
                 )
-            except (Exception, KeyboardInterrupt):
-                # A partial packet can leave the button down; release without another press.
-                try:
-                    self._send_mouse_events(
-                        (self.Input * 1)(self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP))
-                    )
-                except Exception:
-                    pass
-                raise
-            focus_guard()
-            if click_index + 1 < clicks:
-                time.sleep(0.15)
+            except Exception:
+                pass
+            raise
+        focus_guard()
 
     def _aim(self, x: int, y: int) -> None:
         absolute_x, absolute_y = self._absolute_point(x, y)

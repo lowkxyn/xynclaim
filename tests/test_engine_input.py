@@ -35,7 +35,7 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
     runner.require_focus = mock.Mock()
 
-    def click(_x, _y, _guard, _clicks, before_button_send=None):
+    def click(_x, _y, _guard, before_button_send=None):
         if ambiguous and before_button_send is not None:
             before_button_send()
         raise errors.FocusLost("input interrupted")
@@ -221,5 +221,5 @@ def test_navigation_still_retries_a_recognized_source():
     runner.click = mock.Mock()
     runner.wait_until_gone = mock.Mock(side_effect=[TimeoutError("menu stayed visible"), None])
 
-    assert runner.click_until_gone(*menus.TRAVEL_MAIN_MENU, "travel_menu", 1) is True
-    assert runner.click.call_args_list == [mock.call(*menus.TRAVEL_MAIN_MENU, 1)] * 2
+    runner.click_until_gone(*menus.TRAVEL_MAIN_MENU, "travel_menu", 1)
+    assert runner.click.call_args_list == [mock.call(*menus.TRAVEL_MAIN_MENU)] * 2
