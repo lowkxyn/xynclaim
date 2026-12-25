@@ -11,7 +11,7 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import APP_NAME, errors, paths, roblox_window, server_access
+from xynclaim import APP_NAME, errors, mouse_keyboard, paths, roblox_window, server_access
 
 
 def bare_runner(**attrs):
@@ -127,7 +127,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_replace_text_uses_layout_independent_unicode_input(self):
         focus_guard = mock.Mock()
-        controls = claimer.DirectInput.__new__(claimer.DirectInput)
+        controls = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
         controls._send_unicode_character = mock.Mock()
         with mock.patch.object(
             pydirectinput, "keyDown", return_value=True
@@ -148,7 +148,7 @@ class ValidationTests(unittest.TestCase):
         write.assert_not_called()
 
     def test_unicode_input_sends_down_and_up_utf16_packets(self):
-        controls = claimer.DirectInput.__new__(claimer.DirectInput)
+        controls = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
         captured = []
         controls.user32 = mock.Mock()
 
@@ -165,11 +165,11 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(
             captured,
             [
-                (ord("A"), claimer.DirectInput.KEYEVENTF_UNICODE),
+                (ord("A"), mouse_keyboard.DirectInput.KEYEVENTF_UNICODE),
                 (
                     ord("A"),
-                    claimer.DirectInput.KEYEVENTF_UNICODE
-                    | claimer.DirectInput.KEYEVENTF_KEYUP,
+                    mouse_keyboard.DirectInput.KEYEVENTF_UNICODE
+                    | mouse_keyboard.DirectInput.KEYEVENTF_KEYUP,
                 ),
             ],
         )
@@ -1097,7 +1097,7 @@ class WindowLifecycleTests(unittest.TestCase):
 class DirectInputClickTests(unittest.TestCase):
     def test_click_uses_raw_virtual_desktop_sendinput(self):
         geometry = roblox_window.RobloxGeometry(hwnd=123, left=-1920, top=0, width=1920, height=1080)
-        direct_input = claimer.DirectInput(geometry)
+        direct_input = mouse_keyboard.DirectInput(geometry)
         direct_input.user32 = mock.MagicMock()
         direct_input.user32.GetSystemMetrics.side_effect = {
             76: -1920,
@@ -1123,7 +1123,7 @@ class DirectInputClickTests(unittest.TestCase):
 
     def test_click_rejects_partial_sendinput(self):
         geometry = roblox_window.RobloxGeometry(hwnd=123, left=0, top=0, width=1920, height=1080)
-        direct_input = claimer.DirectInput(geometry)
+        direct_input = mouse_keyboard.DirectInput(geometry)
         direct_input.user32 = mock.MagicMock()
         direct_input.user32.GetSystemMetrics.side_effect = {
             76: 0,

@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, roblox_window
+from xynclaim import errors, mouse_keyboard, roblox_window
 from test_core import bare_runner
 
 
@@ -50,7 +50,7 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
 
 
 def direct_input(geometry):
-    controls = claimer.DirectInput.__new__(claimer.DirectInput)
+    controls = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
     controls.geometry = geometry
     controls.user32 = mock.Mock()
     controls.user32.SetCursorPos.return_value = True

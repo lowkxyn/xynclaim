@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine, errors
+from xynclaim import bridge, engine, errors, mouse_keyboard
 from xynclaim.engine import save_report as save_run_report
 from xynclaim.settings import SettingsError, default_settings, load_settings, save_settings, plan_sequence_claims, validate_sequence
 from test_align_slots import panel_runner
@@ -166,7 +166,7 @@ def test_sync_settings_and_bridge_round_trip_and_planner(tmp_path):
 
 
 def test_runner_accepts_sync_mode():
-    with mock.patch.object(engine, "VisualDetector"), mock.patch.object(engine, "DirectInput"):
+    with mock.patch.object(engine, "VisualDetector"), mock.patch.object(mouse_keyboard, "DirectInput"):
         runner = engine.DBOGRunner([3, 2], lambda _: None, slot_mismatch_policies={2: "sync", 3: "sync"})
     assert runner.slots == [3, 2]
 

@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, roblox_window
+from xynclaim import errors, mouse_keyboard, roblox_window
 from xynclaim.bridge import XynClaimAPI
 
 ROBLOX = 100
@@ -133,7 +133,7 @@ def test_hotkey_during_a_run_stops_it(api):
 
 
 def click_input(make_guard):
-    direct = claimer.DirectInput.__new__(claimer.DirectInput)
+    direct = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
     direct.geometry = roblox_window.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     direct._aim = mock.MagicMock()
     direct._send_mouse_events = mock.MagicMock()
