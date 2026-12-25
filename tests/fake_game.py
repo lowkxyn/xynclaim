@@ -67,6 +67,8 @@ class Slot:
     locked: bool = False  # today's reward was already used on this account
     missing: bool = False  # not bought, or no character in it
     join_refusals: int = 0  # how many private joins leave the panel open
+    panel_blinks: bool = False  # and it goes away for a moment when that happens
+    field_eats_a_click: bool = False  # the first click after the code field only leaves the field
     panel_delay: float = 2.0  # seconds from world to panel
 
 
@@ -350,6 +352,7 @@ class FakeGame:
         self.sleeps = 0
         self.on_grab = {}  # screenshot number -> action
         self.trace = []
+        self.in_code_field = False
         self.stray = []  # clicks that hit nothing on the current screen
         self.forbidden = []  # clicks that cost Robux or change the player's server
         self.elsewhere = []  # clicks and keys that landed outside Roblox
@@ -686,9 +689,15 @@ class FakeGame:
     def _click_private_panel(self, x, y):
         slot = self.slots[self.slot]
         if inside((480, 660, 306, 52), x, y):  # Join Server
+            if slot.field_eats_a_click and self.in_code_field:
+                self.in_code_field = False
+                return True
             self.codes.append(self.typed)
             if slot.join_refusals:
                 slot.join_refusals -= 1
+                if slot.panel_blinks:
+                    self.show("blank", 0.3)
+                    self.show("private_panel", 0.8)
                 return True
         elif inside((860, 885, 200, 50), x, y):  # Quick Join, a public server
             pass
@@ -696,7 +705,8 @@ class FakeGame:
             self.forbidden.append(("Generate", x, y))
             return True
         else:
-            return inside((480, 505, 306, 70), x, y)  # the code field
+            self.in_code_field = inside((480, 505, 306, 70), x, y)
+            return self.in_code_field
         self.show("blank", 1.0)
         self.after(1.0 + self.load_seconds, self._enter_world)
         return True

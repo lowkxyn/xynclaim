@@ -152,12 +152,15 @@ class Menus(GameScreen):
                 attempt += 1
                 try:
                     self.wait_until_gone("private_panel", 15.0)
+                    # A refused code can make the panel blink. A real join keeps it away.
+                    time.sleep(1.0)
+                    self.wait_until_gone("private_panel", 1.0)
                     break
                 except TimeoutError:
                     if attempt == 2:
                         raise
+                    # Only Join: a click in the code field can make the next one just leave the field.
                     self.log("Private server join needs a second Join Server click — retrying once")
-                    self.click(*PRIVATE_CODE_FIELD)
             self._shared_code_may_be_visible = False
         except TimeoutError as error:
             screen = self.screenshot()

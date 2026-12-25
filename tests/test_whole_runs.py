@@ -223,6 +223,86 @@ def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
     went_perfectly(second, report)
 
 
+# Odd panels, joins and slots
+
+
+@pytest.mark.parametrize("day", [4, 14])
+def test_a_panel_that_shuts_itself_after_the_claim_counts_as_claimed(play, day):
+    game, report = play({1: Slot(streak=day - 1, closes_panel=True), 2: Slot(streak=3)})
+
+    assert game.claims == [(1, day), (2, 4)] and report.errors == []
+    assert outcomes(report) == {1: "claimed_unverified", 2: "claimed_verified"}
+    assert report.slots[0].day == day and "most likely landed" in report.slots[0].detail
+
+    # The next daily settles it.
+    game, report = play({1: Slot(streak=day), 2: Slot(streak=4)})
+    assert game.claims == [(1, day % 14 + 1), (2, 5)] and report.errors == []
+
+
+@pytest.mark.parametrize("seconds", [2, 9, 12, 18])
+def test_a_panel_that_opens_late_is_still_found(play, seconds):
+    game, report = play({1: Slot(streak=3, panel_delay=seconds), 2: Slot()})
+
+    went_perfectly(game, report)
+
+
+def test_one_picture_without_the_panel_is_skipped(play):
+    def setup(game, _runner):
+        def missing_for_a_moment():
+            game.screen = "blank"
+            game.after(0.15, lambda: setattr(game, "screen", "daily"))
+
+        normal = game.show
+        game.show = lambda screen, after=0.0: (normal(screen, after), screen == "daily" and game.after(after + 0.3, missing_for_a_moment))
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    went_perfectly(game, report)
+    assert not any("trying again" in line for line in game.lines)
+
+
+@pytest.mark.parametrize("trouble", [dict(join_refusals=1), dict(field_eats_a_click=True)])
+@pytest.mark.parametrize("blinks", [False, True])
+def test_the_second_join_click_goes_through(play, trouble, blinks):
+    game, report = play({1: Slot(streak=3, panel_blinks=blinks, **trouble), 2: Slot()}, access_mode="shared", server_code="Ab-12_z")
+
+    went_perfectly(game, report)
+    assert set(game.codes) == {"Ab-12_z"}
+
+
+@pytest.mark.parametrize("blinks", [False, True])
+def test_a_refused_code_is_called_that_even_if_the_panel_blinks(play, blinks):
+    game, report = play({1: Slot(join_refusals=99, panel_blinks=blinks), 2: Slot()})
+
+    assert outcomes(report) == {1: "server_code_invalid", 2: "not_attempted"} and game.claims == []
+
+
+def test_a_refused_code_uses_the_public_server_when_that_is_allowed(play):
+    refuses = dict(join_refusals=99, panel_blinks=True)
+    game, report = play({1: Slot(streak=3, **refuses), 2: Slot(**refuses)}, allow_public_fallback=True)
+
+    went_perfectly(game, report)
+
+
+@pytest.mark.parametrize("empty", [1, 3])
+def test_waiting_for_day_one_does_not_count_an_empty_slot(play, empty):
+    slots = {n: Slot(missing=n == empty) for n in (1, 2, 3)}
+    game, report = play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"))
+
+    assert {slot for slot, _day in game.claims} == set(slots) - {empty}
+
+
+def test_waiting_for_day_one_does_count_a_slot_that_was_claimed_before(play):
+    slots = {n: Slot(streak=5) for n in (1, 2, 3)}
+    play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"))
+
+    # Slot 3 has a character, it just won't open today.
+    slots = {1: Slot(), 2: Slot(), 3: Slot(missing=True)}
+    game, report = play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"))
+
+    assert game.claims == [] and outcomes(report) == {1: "held", 2: "held", 3: "slot_missing"}
+
+
 # "Try Again"
 
 

@@ -94,6 +94,8 @@ def test_second_pass_replaces_holds_in_reports_and_history(run_environment, monk
 @pytest.mark.parametrize("outcome", ["later_day", "missing", "failed", "no_daily", "not_visited"])
 def test_no_second_pass_without_every_sync_slot_ready(run_environment, monkeypatch, outcome):
     runner = run_with_panels(run_environment, monkeypatch, {2: 1, 3: 7 if outcome == "later_day" else 1})
+    # Slot 3 was claimed before, so it isn't an empty slot.
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"3": {"claimed_day": 14}})
     process = runner.process_slot
     def visit(slot):
         if slot == 3:

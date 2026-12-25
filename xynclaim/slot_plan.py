@@ -38,7 +38,9 @@ class SlotPlan:
 
     def plan_second_visits(self) -> None:
         """After the last slot, queue the Day 1 holds again if every sync slot is on Day 1."""
-        sync_slots = {slot for slot in self.slots if self.slot_mismatch_policies.get(slot) == "sync"}
+        sync_slots = {
+            slot for slot in self.slots if self.slot_mismatch_policies.get(slot) == "sync" and not self.is_empty(slot)
+        }
         if self.position != len(self.slots) - 1 or not sync_slots:
             return
         on_day_one = {
@@ -64,6 +66,11 @@ class SlotPlan:
         """The run ends early: write down why each slot still to come wasn't done."""
         self.append_unattempted(detail)
         self.skip_second_visits(second_visits, include_current)
+
+    def is_empty(self, slot: int) -> bool:
+        """No character here: this run couldn't open the slot, and no run ever claimed it."""
+        missing = any(result.slot == slot and result.status == "slot_missing" for result in self.results)
+        return missing and str(slot) not in claim_state.load_claim_state()
 
     # Should this slot be claimed today?
 
@@ -115,6 +122,7 @@ class SlotPlan:
         waiting = [
             other for other in self.slots
             if self.slot_mismatch_policies.get(other) == "sync" and other not in self.sync_day_one_seen
+            and not self.is_empty(other)
         ]
         if waiting:
             raise SlotHeld(
@@ -160,6 +168,6 @@ class SlotPlan:
                 "refusing to claim until the streak is checked"
             )
         self.log(
-            f"Slot {slot}: WARNING ? visible Day {day} differs from local "
+            f"Slot {slot}: WARNING: visible Day {day} differs from local "
             f"Day {expected_day}; using the visible day"
         )

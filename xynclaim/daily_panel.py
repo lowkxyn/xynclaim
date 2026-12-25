@@ -27,6 +27,7 @@ CLAIM_BUTTON_TEXT_REGION = (712, 765, 845, 1075)  # top, bottom, left, right
 STREAK_TEXT_REGION = (720, 760, 420, 560)
 WORLD_TIMEOUT = 90.0
 DAILY_GRACE_SECONDS = 10.0
+SLOW_PANEL_SECONDS = 20.0  # for a slot that should still have a daily today
 DAILY_SETTLE_STABLE_SAMPLES = 3
 DAILY_SETTLE_MIN_DWELL = 0.6
 
@@ -82,9 +83,6 @@ class DailyPanel(Menus):
         screen, when its button text is unreadable. Unreadable frames are skipped;
         a day is only trusted after three agreeing samples and a minimum dwell.
         """
-        if not self.detector.matches(screen, "daily_rewards")[0]:
-            raise UnsafeGameState("Daily panel disappeared before settling")
-
         def readable_day(frame: np.ndarray) -> int | None:
             # The panel can be detected while still fading in, with unreadable text.
             try:
@@ -100,7 +98,7 @@ class DailyPanel(Menus):
             time.sleep(0.2)
             candidate = self.screenshot()
             if not self.detector.matches(candidate, "daily_rewards")[0]:
-                raise UnsafeGameState("Daily panel disappeared during settling")
+                continue  # one odd picture; if the panel really went, the time runs out
             candidate_day = readable_day(candidate)
             if candidate_day is None:
                 continue
@@ -117,12 +115,12 @@ class DailyPanel(Menus):
                 stable_since = self.clock()
         raise TimeoutError("Daily panel day did not settle")
 
-    def find_daily_panel(self) -> np.ndarray | None:
-        """The settled daily panel, or None when the world loads without one."""
+    def find_daily_panel(self, patience: float = DAILY_GRACE_SECONDS) -> np.ndarray | None:
+        """The settled daily panel, or None when the world loads and none opens within this many seconds."""
         loaded, screen = self.wait_for_daily_or_world()
         if loaded != "world":
             return screen
-        has_daily, screen = self.wait_for_daily_grace()
+        has_daily, screen = self.wait_for_daily_grace(patience)
         return screen if has_daily else None
 
     def wait_for_daily_or_world(self) -> tuple[str, np.ndarray]:
@@ -145,8 +143,8 @@ class DailyPanel(Menus):
             f"best world score {best_world:.3f}"
         )
 
-    def wait_for_daily_grace(self) -> tuple[bool, np.ndarray | None]:
-        deadline = self.clock() + DAILY_GRACE_SECONDS
+    def wait_for_daily_grace(self, patience: float) -> tuple[bool, np.ndarray | None]:
+        deadline = self.clock() + patience
         while self.clock() < deadline:
             screen = self.screenshot()
             daily, _ = self.detector.matches(screen, "daily_rewards")

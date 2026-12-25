@@ -548,7 +548,9 @@ class JoinCodeRejectionTests(unittest.TestCase):
         )
         runner.type_over.assert_called_once_with("FriendCode")
         runner.tap.assert_not_called()
-        runner.wait_until_gone.assert_called_once_with("private_panel", 15.0)
+        self.assertEqual(
+            runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0), mock.call("private_panel", 1.0)]
+        )
         runner.click_until_gone.assert_not_called()
         self.assertFalse(runner._shared_code_may_be_visible)
 
@@ -607,7 +609,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.tap.assert_not_called()
         self.assertEqual(runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0)] * 2)
         field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
-        self.assertEqual(runner.click.call_args_list, [field, join, field, join, field])
+        self.assertEqual(runner.click.call_args_list, [field, join, join, field])
         self.assertFalse(runner._shared_code_may_be_visible)
 
 

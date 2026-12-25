@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -21,15 +22,21 @@ def pending_runner(day):
     return runner
 
 
-def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files):
+@pytest.mark.parametrize("hours_ago, status", [(0, "claimed_unverified"), (24, "no_daily"), (24 * 9, "no_daily")])
+def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files, hours_ago, status):
     claim_state.mark_pending_claim(1, 5)
+    state = json.loads(paths.CLAIM_STATE_PATH.read_text(encoding="utf-8"))
+    clicked = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    state["1"]["pending_claim"]["started_utc"] = clicked.isoformat()
+    paths.CLAIM_STATE_PATH.write_text(json.dumps(state), encoding="utf-8")
     runner = pending_runner(5)
     runner.wait_for_daily_or_world.return_value = ("world", "world")
     runner.wait_for_daily_grace = mock.Mock(return_value=(False, None))
 
     result = runner.process_slot(1)
 
-    assert result.status == "no_daily" and "most likely landed" in result.detail
+    assert result.status == status and ("most likely landed" in result.detail) == (hours_ago == 0)
+    # The note stays either way, so the next panel can settle it.
     assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
     runner.click_claim_button.assert_not_called()
 
