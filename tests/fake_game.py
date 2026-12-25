@@ -1,0 +1,675 @@
+"""A pretend DBOG for testing whole runs.
+
+Nothing here touches the real screen, mouse, keyboard or clock. `FakeGame.install()`
+swaps the Windows calls, the clock and the screen capture inside the xynclaim modules.
+The pretend game then answers clicks and keys the way DBOG does, and time only moves
+when the app sleeps, so a twelve-slot run takes a moment.
+
+    game = FakeGame({1: Slot(streak=3), 2: Slot(daily=False)})
+    game.install(tmp_path)
+    runner = DBOGRunner([1, 2], game.log)
+    report = runner.run()
+    game.uninstall()
+
+`game.at(30, action)` does something 30 seconds in: another window takes focus,
+Roblox dies, the player presses pause.
+"""
+import ctypes
+import functools
+import os
+import subprocess
+import sys
+import time
+import weakref
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+ROBLOX, XYNCLAIM, OTHER_APP = 500, 700, 900  # window handles
+PROCESS_NAMES = {4242: "RobloxPlayerBeta.exe", 5151: "XynClaim.exe", 6060: "Notepad.exe"}
+WINDOW_PROCESS = {ROBLOX: 4242, XYNCLAIM: 5151, OTHER_APP: 6060}
+FRAME = (16, 39)  # window border and title bar, in pixels
+
+# What the app recognises on each screen, named after its ANCHORS.
+SCREENS = {
+    "blank": (),
+    "title": (),
+    "main_menu": ("main_menu",),
+    "slot_select": ("slot_select",),
+    "server_menu": ("server_menu",),
+    "private_panel": ("private_panel",),
+    "world": ("world",),
+    "daily": ("daily_rewards", "world"),
+    "game_menu": ("game_menu",),
+    "travel_menu": ("game_menu", "travel_menu"),
+    "join_error": (),
+}
+
+
+@dataclass
+class Slot:
+    """What one character slot does today."""
+
+    streak: int = 0  # days claimed so far, so the button offers streak + 1
+    daily: bool = True  # False: already claimed today, so no panel opens
+    restore: bool = False  # the paid Restore button is on the panel
+    refusals: int = 0  # how many claims the game answers with "Try Again"
+    dead_clicks: int = 0  # how many Claim clicks do nothing at all
+    closes_panel: bool = False  # the panel shuts by itself once claimed
+    locked: bool = False  # today's reward was already used on this account
+    missing: bool = False  # not bought, or no character in it
+    join_refusals: int = 0  # how many private joins leave the panel open
+    panel_delay: float = 2.0  # seconds from world to panel
+
+
+@dataclass
+class Shot:
+    """A screenshot, and what the pretend game was showing when it was taken."""
+
+    pixels: weakref.ref  # weak, or every old picture would stay in memory
+    anchors: tuple
+    labels: list
+
+
+class FakeDetector:
+    def __init__(self, game):
+        self.game = game
+
+    def score(self, screen, name):
+        return 0.95 if name in self.game.shot_of(screen).anchors else 0.1
+
+    def matches(self, screen, name):
+        return name in self.game.shot_of(screen).anchors, self.score(screen, name)
+
+
+class WindowsCalls:
+    """Every method that starts with a capital is a pretend Windows function."""
+
+    def __init__(self, game):
+        self.game = game
+        for name in dir(type(self)):
+            if name[0].isupper() or name in {"keybd_event", "mouse_event"}:
+                # A partial, unlike a method, lets the app set .argtypes on it.
+                setattr(self, name, functools.partial(getattr(type(self), name), self))
+
+
+def inside(rect, x, y):
+    left, top, width, height = rect
+    return left <= x < left + width and top <= y < top + height
+
+
+class User32(WindowsCalls):
+    def GetForegroundWindow(self):
+        return self.game.foreground
+
+    def SetForegroundWindow(self, hwnd):
+        if self.game.focus_allowed and hwnd in self.game.windows:
+            self.game.switch_to(hwnd)
+        return 1
+
+    def GetWindowThreadProcessId(self, hwnd, pid):
+        if pid is not None:
+            pid._obj.value = WINDOW_PROCESS.get(hwnd, 0) if hwnd in self.game.windows else 0
+        return hwnd
+
+    def IsWindowVisible(self, hwnd):
+        return int(hwnd in self.game.windows)
+
+    def EnumWindows(self, visit, data):
+        for hwnd in list(self.game.windows):
+            if not visit(hwnd, data):
+                break
+        return 1
+
+    def GetWindowRect(self, hwnd, rect):
+        if hwnd not in self.game.windows:
+            return 0
+        left, top, width, height = self.game.windows[hwnd]
+        rect = rect._obj
+        rect.left, rect.top, rect.right, rect.bottom = left, top, left + width, top + height
+        return 1
+
+    def GetClientRect(self, hwnd, rect):
+        if hwnd not in self.game.windows:
+            return 0
+        _left, _top, width, height = self.game.client(hwnd)
+        rect = rect._obj
+        rect.left, rect.top, rect.right, rect.bottom = 0, 0, width, height
+        return 1
+
+    def ClientToScreen(self, hwnd, point):
+        if hwnd not in self.game.windows:
+            return 0
+        left, top, _width, _height = self.game.client(hwnd)
+        point._obj.x += left
+        point._obj.y += top
+        return 1
+
+    def WindowFromPoint(self, point):
+        return self.game.window_at(point.x, point.y)
+
+    def SetWindowPos(self, hwnd, _after, left, top, width, height, _flags):
+        self.game.note("window moved", [left, top, width, height])
+        self.game.windows[hwnd] = (left, top, width, height)
+        return 1
+
+    def MonitorFromWindow(self, hwnd, _flags):
+        left, top, width, height = self.game.windows.get(hwnd, (0, 0, 1, 1))
+        for index, display in enumerate(self.game.displays):
+            if inside(display, left + width // 2, top + height // 2):
+                return index + 1
+        return 1
+
+    def GetMonitorInfoW(self, monitor, info):
+        left, top, width, height = self.game.displays[monitor - 1]
+        info = info._obj
+        info.rcMonitor.left, info.rcMonitor.top = left, top
+        info.rcMonitor.right, info.rcMonitor.bottom = left + width, top + height
+        info.rcWork.left, info.rcWork.top = left, top
+        info.rcWork.right, info.rcWork.bottom = left + width, top + height - 48
+        info.dwFlags = int(monitor == 1)
+        info.szDevice = f"DISPLAY{monitor}"
+        return 1
+
+    def EnumDisplayMonitors(self, _dc, _clip, visit, data):
+        for index in range(len(self.game.displays)):
+            visit(index + 1, 0, None, data)
+        return 1
+
+    def GetSystemMetrics(self, number):
+        width = max(left + width for left, _top, width, _height in self.game.displays)
+        height = max(top + height for _left, top, _width, height in self.game.displays)
+        return {76: 0, 77: 0, 78: width, 79: height}[number]
+
+    def SetCursorPos(self, x, y):
+        self.game.cursor = (x, y)
+        return 1
+
+    def SendInput(self, count, events, _size):
+        for event in events[:count]:
+            if event.type == 0 and event.mi.dwFlags == 0x0002:
+                self.game.mouse_down()
+            elif event.type == 1 and not event.ki.dwFlags & 0x0002:
+                self.game.type_character(chr(event.ki.wScan))
+        return count
+
+    def PostMessageW(self, hwnd, message, _wparam, _lparam):
+        self.game.note("message", [hwnd, message])
+        if hwnd == ROBLOX and message == 0x0010 and self.game.closes_politely:
+            self.game.after(1.0, self.game.close_roblox)
+        return 1
+
+    def OpenDesktopW(self, *_args):
+        return 0
+
+    def _nothing(self, *_args):
+        return 1
+
+    AllowSetForegroundWindow = ShowWindow = AttachThreadInput = BringWindowToTop = _nothing
+    SetActiveWindow = SetFocus = SetThreadDesktop = keybd_event = mouse_event = _nothing
+
+
+class Kernel32(WindowsCalls):
+    def GetCurrentThreadId(self):
+        return 1
+
+    def OpenProcess(self, _access, _inherit, pid):
+        pid = getattr(pid, "value", pid)
+        return pid if pid in PROCESS_NAMES and self.game.alive(pid) else 0
+
+    def QueryFullProcessImageNameW(self, handle, _flags, name, _size):
+        name.value = "C:\\Programs\\" + PROCESS_NAMES[handle]
+        return 1
+
+    def WaitForSingleObject(self, handle, _milliseconds):
+        return 0x102 if self.game.alive(handle) else 0
+
+    def TerminateProcess(self, handle, _code):
+        self.game.note("terminated", handle)
+        self.game.close_roblox()
+        return 1
+
+    def GetPriorityClass(self, _handle):
+        return 0x20
+
+    def SetPriorityClass(self, _handle, priority):
+        self.game.note("priority", priority)
+        return 1
+
+    def SetThreadExecutionState(self, state):
+        self.game.awake = bool(state & 0x2)
+        self.game.note("kept awake", self.game.awake)
+        return 1
+
+    def CreateMutexW(self, *_args):
+        return 77
+
+    def GetLastError(self):
+        return 183 if self.game.another_run else 0
+
+    def ReleaseMutex(self, _mutex):
+        self.game.note("run lock", "released")
+        return 1
+
+    def CloseHandle(self, _handle):
+        return 1
+
+
+class FakeGame:
+    def __init__(
+        self,
+        slots=None,
+        *,
+        running=False,
+        screen="blank",
+        window=(100, 80, 1296, 759),
+        displays=((0, 0, 2560, 1440),),
+        load_seconds=20.0,
+        started=datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc),
+    ):
+        self.slots = slots or {}
+        self.now = 1000.0
+        self.started = started - timedelta(seconds=self.now)
+        self.screen = "blank"
+        self.slot = None  # the slot being previewed or played
+        self.selected = None
+        self.typed = ""
+        self.cursor = (0, 0)
+        self.toast_until = 0.0
+        self.button = "claim"
+        self.windows = {XYNCLAIM: (1400, 900, 900, 500)}
+        self.roblox_rect = (100, 80, 1296, 759) if window in displays else window
+        self.displays = displays
+        self.foreground = XYNCLAIM
+        self.focus_allowed = True
+        self.closes_politely = True
+        self.another_run = False
+        self.shut = False  # DBOG is down for an update
+        self.opens = True  # False: Roblox never shows a window
+        self.awake = False
+        self.load_seconds = load_seconds
+        self.play_ready_at = 0.0
+        self.queue = []  # (when, order, action)
+        self.order = 0
+        self.shots = deque(maxlen=12)  # the app only looks back a few pictures
+        self.grabs = 0
+        self.sleeps = 0
+        self.on_grab = {}  # screenshot number -> action
+        self.trace = []
+        self.stray = []  # clicks that hit nothing on the current screen
+        self.forbidden = []  # clicks that cost Robux or change the player's server
+        self.elsewhere = []  # clicks and keys that landed outside Roblox
+        self.claims = []  # accepted claims, as (slot, day)
+        self.lines = []
+        self._saved = []
+        if running:
+            self.windows[ROBLOX] = window
+            self.screen = screen
+
+    # Time and notes
+
+    def at(self, seconds, action):
+        """Do something this many seconds after the run started."""
+        self.after(seconds - (self.now - 1000.0), action)
+
+    def after(self, seconds, action):
+        self.order += 1
+        self.queue.append((self.now + seconds, self.order, action))
+
+    def sleep(self, seconds):
+        self.sleeps += 1
+        until = self.now + max(0.0, seconds)
+        while self.queue and min(self.queue)[:2] <= (until, float("inf")):
+            event = min(self.queue, key=lambda item: item[:2])
+            self.queue.remove(event)
+            self.now = max(self.now, event[0])
+            event[2]()
+        self.now = max(self.now, until)
+
+    def note(self, kind, detail=None):
+        self.trace.append((round(self.now - 1000.0, 3), kind, detail))
+
+    def log(self, message):
+        self.lines.append(message)
+        self.note("log", message)
+
+    def show(self, screen, after=0.0):
+        def change():
+            if ROBLOX in self.windows:
+                self.screen = screen
+                self.note("screen", screen)
+
+        if after:
+            self.after(after, change)
+        else:
+            change()
+
+    # Windows and processes
+
+    def alive(self, pid):
+        return pid != WINDOW_PROCESS[ROBLOX] or ROBLOX in self.windows
+
+    def client(self, hwnd):
+        left, top, width, height = self.windows[hwnd]
+        if (left, top, width, height) in self.displays:
+            return left, top, width, height  # fullscreen has no border
+        return left + FRAME[0] // 2, top + FRAME[1] - FRAME[0] // 2, width - FRAME[0], height - FRAME[1]
+
+    def switch_to(self, hwnd):
+        if self.foreground != hwnd:
+            self.foreground = hwnd
+            self.note("front window", PROCESS_NAMES[WINDOW_PROCESS[hwnd]])
+
+    def window_at(self, x, y):
+        for hwnd in [self.foreground, *self.windows]:
+            if hwnd in self.windows and inside(self.windows[hwnd], x, y):
+                return hwnd
+        return 0
+
+    def launch_roblox(self, *_args):
+        self.note("launch")
+        if ROBLOX in self.windows or not self.opens:
+            return True
+
+        def appear():
+            if ROBLOX not in self.windows:
+                self.windows[ROBLOX] = self.roblox_rect
+                self.switch_to(ROBLOX)
+                self.screen = "blank"
+                self.show("join_error" if self.shut else "title", 15.0)
+
+        self.after(4.0, appear)
+        return True
+
+    def close_roblox(self):
+        if self.windows.pop(ROBLOX, None):
+            self.note("roblox closed")
+            self.screen = "blank"
+            self.foreground = OTHER_APP if OTHER_APP in self.windows else XYNCLAIM
+
+    def run_command(self, command, **_options):
+        output = ""
+        if command[0] == "tasklist" and ROBLOX in self.windows:
+            output = '"RobloxPlayerBeta.exe","4242","Console","1","900,000 K"\nRobloxPlayerBeta.exe  4242'
+        elif command[0] == "taskkill":
+            self.note("taskkill", command[-1])
+            self.close_roblox()
+        return SimpleNamespace(stdout=output, returncode=0)
+
+    # What the screen shows
+
+    def labels(self):
+        labels = []
+        if self.screen == "daily":
+            slot = self.slots[self.slot]
+            labels.append((490, 740, f"Streak {slot.streak} / 14"))
+            text = {"claim": f"Claim Day {slot.streak % 14 + 1}", "refused": "Try Again", "claimed": "Claimed"}[self.button]
+            labels.append((960, 738, text))
+            if slot.restore:
+                labels.append((1395, 269, "Restore · R$ 45"))
+        if self.screen == "join_error":
+            labels += [
+                (960, 440, "Join Error"),
+                (960, 527, "You do not have permission to join this experience."),
+                (960, 548, "(Error Code: 524)"),
+                (960, 627, "Leave"),
+            ]
+        if self.now < self.toast_until:
+            labels.append((960, 80, "Daily reward"))
+            slot = self.slots[self.slot]
+            labels.append((
+                960, 110,
+                "This boost was already claimed on this account." if slot.locked else "You received +1,250 Zeni.",
+            ))
+        return labels
+
+    def grab(self, _area=None):
+        self.grabs += 1
+        action = self.on_grab.pop(self.grabs, None)
+        if action:
+            action()
+        anchors = SCREENS[self.screen]
+        if self.screen == "daily" and self.slots[self.slot].restore:
+            anchors += ("restore_streak",)
+        pixels = np.zeros((1080, 1920, 4), dtype=np.uint8)
+        self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels()))
+        return pixels
+
+    def shot_of(self, image):
+        pixels = image if image.base is None else image.base
+        return next(shot for shot in reversed(self.shots) if shot.pixels() is pixels)
+
+    def read_labels(self, image):
+        """Stands in for OCR: the text whose position falls inside this crop."""
+        shot = self.shot_of(image)
+        offset = image.__array_interface__["data"][0] - shot.pixels().__array_interface__["data"][0]
+        top, left = divmod(offset // 4, 1920)
+        height, width = image.shape[:2]
+        return [
+            text for x, y, text in sorted(shot.labels, key=lambda label: label[1])
+            if top <= y < top + height and left <= x < left + width
+        ]
+
+    # Mouse and keys
+
+    def mouse_down(self):
+        x, y = self.cursor
+        hwnd = self.window_at(x, y)
+        if hwnd != ROBLOX:
+            self.elsewhere.append(("click", x, y))
+            self.note("click outside Roblox", [x, y])
+            return
+        left, top, width, height = self.client(ROBLOX)
+        x, y = round((x - left) * 1920 / width), round((y - top) * 1080 / height)
+        self.note("click", [self.screen, x, y])
+        react = getattr(self, f"_click_{self.screen}", None)
+        if react is None or react(x, y) is False:
+            self.stray.append((self.screen, x, y))
+
+    def type_character(self, character):
+        if self.foreground != ROBLOX:
+            self.elsewhere.append(("key", character))
+        elif self.screen == "private_panel":
+            self.typed += character
+        self.note("typed", character)
+
+    def key_down(self, key):
+        self.note("key", key)
+        if key in {"ctrl", "shift"}:
+            return True
+        if self.foreground != ROBLOX:
+            self.elsewhere.append(("key", key))
+        elif key == "f11":
+            fullscreen = self.windows[ROBLOX] in self.displays
+            if fullscreen:
+                self.windows[ROBLOX] = self.roblox_rect
+            else:
+                self.roblox_rect = self.windows[ROBLOX]
+                monitor = User32(self).MonitorFromWindow(ROBLOX, 2)
+                self.windows[ROBLOX] = self.displays[monitor - 1]
+        elif key == "m" and self.screen == "world":
+            self.show("game_menu", 0.3)
+        elif key == "m" and self.screen in {"game_menu", "travel_menu"}:
+            self.show("world", 0.3)
+        elif key == "backspace":
+            self.typed = ""
+        return True
+
+    def _click_title(self, _x, _y):
+        self.show("main_menu", 1.0)
+        self.play_ready_at = self.now + 3.0
+
+    def _click_main_menu(self, x, y):
+        if not inside((700, 850, 520, 70), x, y):
+            return y < 400  # the harmless wake-up click near the top
+        if self.now >= self.play_ready_at:
+            self.selected = None
+            self.show("slot_select", 0.6)
+        return True
+
+    def _click_slot_select(self, x, y):
+        for number in range(1, 13):
+            column, row = (number - 1) % 2, (number - 1) // 2
+            if abs(x - (1200 if column else 715)) < 200 and abs(y - (330 + row * 122)) < 50:
+                if self.selected != number:
+                    self.selected = number  # the first click only previews the slot
+                elif not self.slots.get(number, Slot()).missing:
+                    self.slot = number
+                    self.slots.setdefault(number, Slot())
+                    self.show("blank", 0.05)
+                    self.show("server_menu", 1.5)
+                return True
+        return False
+
+    def _click_server_menu(self, x, y):
+        if not inside((640, 220, 600, 100), x, y):
+            return False
+        self.typed = ""
+        self.show("private_panel", 0.5)
+        return True
+
+    def _click_private_panel(self, x, y):
+        slot = self.slots[self.slot]
+        if inside((480, 660, 306, 52), x, y):  # Join Server
+            if slot.join_refusals:
+                slot.join_refusals -= 1
+                return True
+        elif inside((860, 885, 200, 50), x, y):  # Quick Join, a public server
+            pass
+        elif inside((480, 585, 306, 60), x, y):
+            self.forbidden.append(("Generate", x, y))
+            return True
+        else:
+            return inside((480, 505, 306, 70), x, y)  # the code field
+        self.show("blank", 1.0)
+        self.after(1.0 + self.load_seconds, self._enter_world)
+        return True
+
+    def _enter_world(self):
+        if ROBLOX not in self.windows:
+            return
+        slot = self.slots[self.slot]
+        self.button = "claim"
+        self.show("world")
+        if slot.daily:
+            self.show("daily", slot.panel_delay)
+
+    def _click_daily(self, x, y):
+        slot = self.slots[self.slot]
+        if slot.restore and inside((1297, 247, 197, 45), x, y):
+            self.forbidden.append(("Restore", x, y))
+            return True
+        if inside((440, 805, 120, 30), x, y):  # Back
+            self.show("world", 0.3)
+            return True
+        if not inside((845, 712, 230, 53), x, y):
+            return False
+        if self.button == "claimed":
+            return True
+        if slot.dead_clicks:
+            slot.dead_clicks -= 1
+        elif slot.refusals:
+            slot.refusals -= 1
+            self.after(0.6, lambda: setattr(self, "button", "refused"))
+        else:
+            self.after(0.8, self._accept_claim)
+        return True
+
+    def _accept_claim(self):
+        slot = self.slots[self.slot]
+        if ROBLOX not in self.windows or not slot.daily:
+            return
+        slot.streak = slot.streak % 14 + 1
+        slot.daily = slot.restore = False
+        self.button = "claimed"
+        self.toast_until = self.now + 6.0
+        self.claims.append((self.slot, slot.streak))
+        self.note("claimed", [self.slot, slot.streak])
+        if slot.closes_panel:
+            self.show("world")
+
+    def _click_game_menu(self, x, y):
+        if not inside((12, 575, 46, 46), x, y):
+            return False
+        self.show("travel_menu", 0.3)
+        return True
+
+    def _click_travel_menu(self, x, y):
+        if not inside((60, 462, 250, 44), x, y):
+            return False
+        self.show("blank", 0.5)
+        self.show("title", 12.0)
+        return True
+
+    # Putting the pretend game under the app
+
+    def swap(self, owner, name, value):
+        self._saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    def install(self, data_dir=None):
+        """Point every loaded xynclaim module at this game.
+
+        The app's modules are searched by name, so moving code between them doesn't
+        need a change here.
+        """
+        from xynclaim import ocr, settings  # noqa: F401 - the app loads settings late, and its clock counts too
+
+        game = self
+
+        class GameDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                moment = game.started + timedelta(seconds=game.now)
+                return moment.astimezone(tz) if tz else moment.astimezone().replace(tzinfo=None)
+
+        stand_ins = {
+            "time": SimpleNamespace(
+                sleep=self.sleep, monotonic=lambda: self.now, time=lambda: self.started.timestamp() + self.now,
+                strftime=time.strftime,
+            ),
+            "datetime": GameDatetime,
+            "pydirectinput": SimpleNamespace(
+                PAUSE=0, keyDown=self.key_down, keyUp=lambda key: True, press=self.key_down
+            ),
+            "mss": SimpleNamespace(mss=lambda: SimpleNamespace(grab=self.grab, close=lambda: None)),
+            "subprocess": SimpleNamespace(run=self.run_command, CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW),
+            "launch_roblox_on_default_desktop": self.launch_roblox,
+            "mute_process_audio": lambda pid: self.note("muted", pid) or [("session", False)],
+            "restore_process_audio": lambda sessions: self.note("unmuted"),
+            "VisualDetector": lambda: FakeDetector(self),
+        }
+        self.swap(ocr, "ocr_lines", self.read_labels)
+        self.swap(os, "fsync", lambda _file: None)  # waiting for the disk is most of a pretend run
+        self.swap(ctypes, "windll", SimpleNamespace(user32=User32(self), kernel32=Kernel32(self)))
+        for module_name, module in list(sys.modules.items()):
+            if not module_name.startswith("xynclaim"):
+                continue
+            for name, stand_in in stand_ins.items():
+                if hasattr(module, name):
+                    self.swap(module, name, stand_in)
+            if data_dir is not None:
+                for name, value in list(vars(module).items()):
+                    if isinstance(value, Path) and self._is_data(value):
+                        self.swap(module, name, self._moved(value, Path(data_dir)))
+        return self
+
+    @staticmethod
+    def _is_data(path):
+        return "XynClaim" in path.parts or path.name == "GlobalBasicSettings_13.xml"
+
+    @staticmethod
+    def _moved(path, data_dir):
+        if "XynClaim" not in path.parts:
+            return data_dir / path.name
+        last = max(index for index, part in enumerate(path.parts) if part == "XynClaim")
+        return data_dir.joinpath(*path.parts[last + 1:])
+
+    def uninstall(self):
+        for owner, name, value in reversed(self._saved):
+            setattr(owner, name, value)
+        self._saved.clear()
