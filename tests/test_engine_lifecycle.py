@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths, pc_settings, reports, roblox_window
+from xynclaim import command_line, errors, paths, pc_settings, reports, roblox_window
 
 
 REAL_GEOMETRY_WAIT = roblox_window.wait_for_stable_geometry
@@ -132,7 +132,7 @@ def test_cli_corrupt_settings_fail_before_runner_construction(engine_files, monk
     monkeypatch.setattr(sys, "argv", ["claimer", "--run", "--align", "--slots", "1,2"])
 
     with pytest.raises(SystemExit) as error:
-        claimer.main()
+        command_line.main()
 
     assert error.value.code == 2
     assert "corrupt settings" in capsys.readouterr().err

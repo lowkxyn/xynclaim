@@ -14,6 +14,7 @@ from xynclaim import engine as claimer
 from xynclaim import (
     APP_NAME,
     claim_state,
+    command_line,
     daily_panel,
     errors,
     menus,
@@ -74,29 +75,29 @@ class ValidationTests(unittest.TestCase):
                 server_access.normalize_profile_name(value, "shared", "ABC123")
 
     def test_slot_parser_handles_ranges_and_rejects_invalid_values(self):
-        self.assertEqual(claimer.parse_slots("1,3-5,3"), [1, 3, 4, 5])
+        self.assertEqual(command_line.parse_slots("1,3-5,3"), [1, 3, 4, 5])
         for value in ("", "0", "13", "5-3"):
             with self.subTest(value=value), self.assertRaises(Exception):
-                claimer.parse_slots(value)
+                command_line.parse_slots(value)
 
     def test_slot_parser_rejects_out_of_range_via_argument_type_error(self):
         with self.assertRaises(argparse.ArgumentTypeError):
-            claimer.parse_slots("13")
+            command_line.parse_slots("13")
         with self.assertRaises(argparse.ArgumentTypeError):
-            claimer.parse_slots("0")
+            command_line.parse_slots("0")
 
     def test_slot_parser_boundary_values_are_accepted(self):
-        self.assertEqual(claimer.parse_slots("1-12"), list(range(1, 13)))
-        self.assertEqual(claimer.parse_slots("1"), [1])
-        self.assertEqual(claimer.parse_slots("12"), [12])
+        self.assertEqual(command_line.parse_slots("1-12"), list(range(1, 13)))
+        self.assertEqual(command_line.parse_slots("1"), [1])
+        self.assertEqual(command_line.parse_slots("12"), [12])
 
     def test_slot_parser_rejects_reversed_range_next_to_valid_slots(self):
         with self.assertRaises(argparse.ArgumentTypeError):
-            claimer.parse_slots("5-3,2")
+            command_line.parse_slots("5-3,2")
 
     def test_slot_parser_negative_number_raises_argument_type_error(self):
         with self.assertRaises(argparse.ArgumentTypeError):
-            claimer.parse_slots("-1")
+            command_line.parse_slots("-1")
 
     def test_shared_code_boundary_length_accepted(self):
         self.assertEqual(server_access.normalize_server_code("x" * 64), "x" * 64)
