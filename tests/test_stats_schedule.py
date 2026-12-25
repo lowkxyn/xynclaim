@@ -243,15 +243,26 @@ def test_csv_preserves_commas_quotes_and_newlines(tmp_path, monkeypatch):
     assert rows[1][4] == reward
 
 
-def test_schedule_xml_uses_local_wall_clock_boundary():
+@pytest.mark.parametrize("now, starts", [
+    ("2026-07-24T12:00:00+00:00", "2026-07-25T00:30:00+00:00"),
+    ("2026-12-24T12:00:00+00:00", "2026-12-25T00:30:00+00:00"),
+])
+def test_the_task_starts_at_a_fixed_utc_time_so_a_clock_change_cant_move_it_before_the_reset(now, starts):
+    settings = replace(default_settings(), schedule_enabled=True, schedule_offset_minutes=30)
+    root = ET.fromstring(schedule.task_xml(settings, Path("xynclaim/__main__.py"), now_utc=datetime.fromisoformat(now)))
+    # Written the way Windows gives it back, or every launch would think the task had changed.
+    assert root.find(f".//{{{schedule.NS}}}StartBoundary").text == starts
+
+
+def test_a_task_from_an_older_version_moves_to_the_fixed_utc_time():
     settings = replace(default_settings(), schedule_enabled=True)
-    now = datetime(2026, 10, 24, 12, tzinfo=timezone.utc)
-    root = ET.fromstring(schedule.task_xml(settings, Path("xynclaim/__main__.py"), now_utc=now))
-    stamp = root.find(f".//{{{schedule.NS}}}StartBoundary").text
-    boundary = datetime.fromisoformat(stamp)
-    _, scheduled = schedule.next_schedule_time(settings.schedule_offset_minutes, now)
-    assert boundary.tzinfo is None
-    assert boundary == scheduled.replace(tzinfo=None)
+    app = Path("C:/App/XynClaim.exe")
+    xml = schedule.task_xml(settings, app, frozen=True, executable=str(app))
+    with mock.patch.object(schedule, "_run_task_command") as command:
+        command.return_value.returncode = 0
+        command.return_value.stdout = xml.replace("+00:00</StartBoundary>", "</StartBoundary>")
+        schedule.sync_task(settings, app, frozen=True, executable=str(app))
+    assert command.call_args.args[0][:2] == ["schtasks", "/Create"]
 
 
 def test_task_registration_writes_actual_utf16_xml():

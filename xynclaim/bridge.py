@@ -36,7 +36,7 @@ from xynclaim.settings import (
     SettingsError,
     default_settings,
     load_settings,
-    next_reported_reset,
+    next_daily_reset,
     plan_sequence_claims,
     save_settings,
     validate_sequence,
@@ -656,7 +656,7 @@ class XynClaimAPI:
                             todays_rewards[result["slot"]] = reward if isinstance(reward, str) and reward.strip() else "Claimed (popup not read)"
         # A claim before the previous cycle started says nothing reliable about today's panel:
         # the slot may have been claimed elsewhere or missed days since.
-        fresh_after = next_reported_reset() - timedelta(hours=48)
+        fresh_after = next_daily_reset() - timedelta(hours=48)
         slots = []
         for slot in range(1, settings.slot_count + 1):
             observed = state.get(str(slot), {})

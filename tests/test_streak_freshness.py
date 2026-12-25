@@ -4,7 +4,7 @@ from pathlib import Path
 
 from xynclaim import claim_state
 from xynclaim import bridge
-from xynclaim.settings import next_reported_reset
+from xynclaim.settings import next_daily_reset
 
 
 def streak_for(monkeypatch, claimed_utc):
@@ -16,13 +16,13 @@ def streak_for(monkeypatch, claimed_utc):
 
 
 def test_claim_in_previous_cycle_keeps_next_day(monkeypatch):
-    yesterday = next_reported_reset() - timedelta(hours=30)
+    yesterday = next_daily_reset() - timedelta(hours=30)
     slot = streak_for(monkeypatch, yesterday.isoformat())
     assert slot["next_day"] == 7 and slot["stale"] is False
 
 
 def test_month_old_claim_hides_next_day(monkeypatch):
-    old = next_reported_reset() - timedelta(days=30)
+    old = next_daily_reset() - timedelta(days=30)
     slot = streak_for(monkeypatch, old.isoformat())
     assert slot["next_day"] is None and slot["stale"] is True
     assert slot["streak_day"] == 6  # still shown as the last observed day

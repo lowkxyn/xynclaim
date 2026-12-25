@@ -12,7 +12,7 @@ from xynclaim.settings import (
     SettingsError,
     default_settings,
     load_settings,
-    next_reported_reset,
+    next_daily_reset,
     projected_day14,
     plan_sequence_claims,
     save_settings,
@@ -218,11 +218,15 @@ def test_projection_for_continuous_claims() -> None:
     assert "continues" in note
 
 
-def test_reported_reset_tracks_eastern_daylight_time() -> None:
-    summer = next_reported_reset(datetime(2026, 7, 27, 14, tzinfo=timezone.utc))
-    winter = next_reported_reset(datetime(2026, 12, 27, 14, tzinfo=timezone.utc))
-    assert summer.hour == 0
-    assert winter.hour == 1
+@pytest.mark.parametrize("now, reset", [
+    ("2026-07-27T14:00", "2026-07-28T00:00"),
+    ("2026-12-27T14:00", "2026-12-28T00:00"),
+    ("2026-12-27T23:59", "2026-12-28T00:00"),
+    ("2026-12-28T00:00", "2026-12-29T00:00"),
+    ("2026-12-31T23:30", "2027-01-01T00:00"),
+])
+def test_the_daily_reset_is_midnight_utc_in_summer_and_winter(now, reset) -> None:
+    assert next_daily_reset(datetime.fromisoformat(now + "+00:00")) == datetime.fromisoformat(reset + "+00:00")
 
 
 def test_history_aggregates_verified_lock_separately() -> None:

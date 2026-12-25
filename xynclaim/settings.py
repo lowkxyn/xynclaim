@@ -355,13 +355,10 @@ def recorded_day_today(record: object, now_utc: datetime | None = None) -> tuple
         claimed_at = datetime.fromisoformat(record["claimed_utc"])
         if claimed_at.tzinfo is None or claimed_at > now:
             return None, False
-        # Comparing reset boundaries also handles the 23/25-hour DST cycles.
-        reset = next_reported_reset(now)
-        claimed_reset = next_reported_reset(claimed_at)
-        claimed_today = claimed_reset == reset
-        previous_reset = next_reported_reset(reset - timedelta(hours=36))
-        if not claimed_today and claimed_reset != previous_reset:
+        days_ago = (next_daily_reset(now) - next_daily_reset(claimed_at)).days
+        if days_ago > 1:
             return None, False
+        claimed_today = days_ago == 0
     except (KeyError, TypeError, ValueError, OverflowError):
         return None, False
     day = record.get("claimed_day" if claimed_today else "next_day")
@@ -456,30 +453,7 @@ def projected_day14(
     return projected, note
 
 
-def next_reported_reset(now_utc: datetime | None = None) -> datetime:
-    """Return the next reported 8 PM US-Eastern reset without requiring tzdata."""
+def next_daily_reset(now_utc: datetime | None = None) -> datetime:
+    """The next time DBOG hands out new rewards: 00:00 UTC, the same in summer and winter."""
     now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    for day_offset in range(3):
-        eastern_day = (now - timedelta(hours=5)).date() + timedelta(days=day_offset)
-        march = calendar_month(eastern_day.year, 3)
-        november = calendar_month(eastern_day.year, 11)
-        dst_start = next(day for day in march if day.weekday() == 6 and 8 <= day.day <= 14)
-        dst_end = next(day for day in november if day.weekday() == 6 and day.day <= 7)
-        utc_hour = 0 if dst_start <= eastern_day < dst_end else 1
-        reset_utc = datetime.combine(
-            eastern_day + timedelta(days=1),
-            datetime.min.time(),
-            timezone.utc,
-        ).replace(hour=utc_hour)
-        if reset_utc > now:
-            return reset_utc
-    raise RuntimeError("Couldn't calculate the next reported reset")
-
-
-def calendar_month(year: int, month: int) -> list[date]:
-    first = date(year, month, 1)
-    if month == 12:
-        following = date(year + 1, 1, 1)
-    else:
-        following = date(year, month + 1, 1)
-    return [first + timedelta(days=offset) for offset in range((following - first).days)]
+    return datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), timezone.utc)

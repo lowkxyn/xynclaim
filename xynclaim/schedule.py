@@ -13,7 +13,7 @@ import sys
 import tempfile
 from xml.etree import ElementTree as ET
 
-from xynclaim.settings import PlannerSettings, next_reported_reset
+from xynclaim.settings import PlannerSettings, next_daily_reset
 
 
 TASK_NAME = "XynClaim Daily"
@@ -94,10 +94,10 @@ def action_command(app_path: Path, frozen: bool = False, executable: str | None 
 
 def next_schedule_time(offset_minutes: int, now_utc: datetime | None = None) -> tuple[datetime, datetime]:
     now = now_utc or datetime.now(timezone.utc)
-    reset = next_reported_reset(now - timedelta(hours=5))
+    reset = next_daily_reset(now - timedelta(hours=5))
     scheduled = reset + timedelta(minutes=offset_minutes)
     while scheduled <= now:
-        reset = next_reported_reset(reset + timedelta(seconds=1))
+        reset += timedelta(days=1)
         scheduled = reset + timedelta(minutes=offset_minutes)
     return reset.astimezone(), scheduled.astimezone()
 
@@ -109,9 +109,9 @@ def task_xml(settings: PlannerSettings, app_path: Path, frozen: bool = False,
     root = ET.Element(f"{{{NS}}}Task", version="1.4")
     triggers = ET.SubElement(root, f"{{{NS}}}Triggers")
     trigger = ET.SubElement(triggers, f"{{{NS}}}CalendarTrigger")
-    # Local wall clock on purpose: the reset follows US Eastern DST, and a fixed-UTC trigger would fire
-    # before the reset when US DST ends. A launch re-registers when the local time shifts, so the user's own DST changes stay correct.
-    ET.SubElement(trigger, f"{{{NS}}}StartBoundary").text = scheduled.replace(tzinfo=None).isoformat(timespec="seconds")
+    # With "+00:00" on the end Windows keeps to UTC, like the reset. In local time the task would start
+    # half an hour too early from the day the clocks go forward.
+    ET.SubElement(trigger, f"{{{NS}}}StartBoundary").text = scheduled.astimezone(timezone.utc).isoformat(timespec="seconds")
     ET.SubElement(trigger, f"{{{NS}}}Enabled").text = "true"
     daily = ET.SubElement(trigger, f"{{{NS}}}ScheduleByDay")
     ET.SubElement(daily, f"{{{NS}}}DaysInterval").text = "1"
@@ -156,7 +156,7 @@ def sync_task(settings: PlannerSettings, app_path: Path, frozen: bool = False,
 def schedule_info(settings: PlannerSettings) -> dict:
     now = datetime.now(timezone.utc)
     _, scheduled = next_schedule_time(settings.schedule_offset_minutes, now)
-    reset = next_reported_reset(now)
+    reset = next_daily_reset(now)
     return {"enabled": settings.schedule_enabled, "offset_minutes": settings.schedule_offset_minutes,
             "catch_up": settings.schedule_catch_up, "day1": settings.schedule_day1,
             "roblox_busy": settings.schedule_roblox_busy, "task_present": task_present(),

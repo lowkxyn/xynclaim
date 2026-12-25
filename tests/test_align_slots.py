@@ -115,8 +115,10 @@ def test_invalid_or_pending_target_is_unknown(record):
 @pytest.mark.parametrize("now,stamp", [
     ("2026-11-02T02:00:00+00:00", "2026-11-01T00:30:00+00:00"),
     ("2026-03-09T02:00:00+00:00", "2026-03-08T02:00:00+00:00"),
+    # Two real claims on one slot, one night apart in winter.
+    ("2026-12-20T00:30:00+00:00", "2026-12-19T06:27:00+00:00"),
 ])
-def test_previous_reset_cycle_across_dst(now, stamp):
+def test_a_claim_from_before_the_last_reset_was_yesterdays(now, stamp):
     assert recorded_day_today(observed(14, datetime.fromisoformat(stamp)), datetime.fromisoformat(now)) == (1, False)
 
 

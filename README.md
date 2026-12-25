@@ -68,7 +68,7 @@ New setups start with slot 1 on Claim and the other slots aligned with it. **Ali
 
 Optional run controls can mute only Roblox, persist Roblox graphics quality 1 for the next launch, and temporarily lower Roblox CPU priority. Audio and CPU priority are restored after the run. If Roblox is already open, the graphics change waits for its next launch rather than rewriting a file the live client may overwrite.
 
-The footer shows the **reported** daily-login reset as 8 PM US Eastern, converted to UTC and your PC’s local time. It is community-sourced, not an official timing guarantee.
+The title bar shows the daily reset in your PC’s local time. DBOG gives out new rewards at 00:00 UTC, all year: the countdown on its daily panel says so in summer, and winter claims made at 00:30 UTC counted for the new day. It isn’t an official timing guarantee.
 
 Daily rewards require the DBOG game-group eligibility described in the game’s patch notes. The official reward table reaches Day 14, then community reports say the cycle repeats. Day-14 and multi-slot reward behavior is affected by known reports of global locking, so treat projections and expected rewards as guidance, not a guarantee.
 
@@ -110,7 +110,7 @@ Add `--public-fallback` only if public-server entry is acceptable after a reject
 - Slot count is configured, not automatically counted from DBOG’s UI.
 - DBOG UI changes can invalidate references. XynClaim stops on an unknown state instead of continuing with blind input.
 - The app can classify the known global-lock receipt, but it does not OCR every reward toast.
-- DBOG’s missed-day behavior and exact reset timing are not confirmed by official documentation.
+- DBOG’s missed-day behavior and reset time are not confirmed by official documentation.
 
 XynClaim is an unofficial community tool. It is not affiliated with Roblox or the Dragon Generations developers. Automating game input may be against Roblox's Terms of Use; use it at your own risk.
 
