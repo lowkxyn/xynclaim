@@ -117,6 +117,19 @@ def test_stopping_at_any_moment_never_claims_twice_or_loses_a_claim(play, tmp_pa
         assert record.get("claimed_day") == day or record["pending_claim"]["day"] == day
 
 
+@pytest.mark.parametrize("seconds", [0.3, 3, 10])
+def test_stopping_right_after_a_claim_is_a_stop_and_not_a_failure(play, seconds):
+    def stop_soon_after_the_claim(game, runner):
+        accept = game._accept_claim
+        game._accept_claim = lambda: [accept(), game.after(seconds, runner.stop_event.set)]
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=stop_soon_after_the_claim)
+
+    assert game.claims == [(1, 4)]
+    assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
+    assert report.errors == ["Run stopped by user"]
+
+
 def test_roblox_closing_part_way_ends_the_run_and_says_so(play):
     game, report = play({1: Slot(streak=3), 2: Slot()}, setup=lambda game, _runner: game.at(60, game.close_roblox))
 

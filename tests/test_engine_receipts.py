@@ -51,10 +51,14 @@ def test_accepted_claim_survives_receipt_and_state_failures(run_environment, mon
     assert report.slots[0].status.startswith("claimed")
     assert report.slots[0].day == 5
     assert report.slots[1].status == "not_attempted"
-    assert report.errors
     runner.click_claim_button.assert_called_once_with(1, 5, mock.ANY)
-    # run() may try a failure diagnostic after the result was safely recorded.
-    runner.screenshot.assert_called_once_with()
+    if failure in {"stop", "interrupt"}:
+        assert report.errors == ["Run stopped by user"]
+        runner.screenshot.assert_not_called()
+    else:
+        assert "Post-result" in report.errors[0]
+        # One try at a picture of what went wrong, after the result was safely recorded.
+        runner.screenshot.assert_called_once_with()
     if failure == "state":
         runner.read_receipt_rewards.assert_not_called()
     else:

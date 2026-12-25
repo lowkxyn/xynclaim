@@ -190,6 +190,8 @@ class DBOGRunner(RobloxSession, SlotClaimer):
             raise
         except PostClaimNavigationFailed as error:
             self.record_result(error.result)
+            if isinstance(error.__cause__, (RunStopped, KeyboardInterrupt)):
+                raise RunStopped from error  # stopped on the way back, which isn't a failure
             detail = str(error) + self.picture_of_failure(
                 f"slot_{slot}_post_result_navigation", ignored=(Exception, KeyboardInterrupt)
             )
