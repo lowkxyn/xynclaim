@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from xynclaim import paths
@@ -73,14 +74,23 @@ def _write_claim_state_unlocked(state: dict[str, dict[str, object]]) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def pending_claim_day(record: object) -> int | None:
-    if not isinstance(record, dict):
+@dataclass(frozen=True)
+class PendingClaim:
+    """A claim that was clicked but not seen to land."""
+
+    day: int
+    started_utc: str
+
+
+def read_pending_claim(record: dict[str, object]) -> PendingClaim | None:
+    """The slot's note about an unsure claim, or None if there isn't one that makes sense."""
+    try:
+        note = record["pending_claim"]
+        day, started_utc = note["day"], note["started_utc"]
+        makes_sense = type(day) is int and 1 <= day <= 14 and datetime.fromisoformat(started_utc).tzinfo
+    except (KeyError, TypeError, ValueError):
         return None
-    pending = record.get("pending_claim")
-    if not isinstance(pending, dict):
-        return None
-    day = pending.get("day")
-    return day if type(day) is int and 1 <= day <= 14 else None
+    return PendingClaim(day, started_utc) if makes_sense else None
 
 
 def mark_pending_claim(slot: int, day: int) -> None:

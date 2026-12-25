@@ -21,31 +21,30 @@ def pending_runner(day):
     return runner
 
 
-def test_no_panel_is_not_evidence_of_pending_claim_acceptance(engine_files):
+def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files):
     claim_state.mark_pending_claim(1, 5)
     runner = pending_runner(5)
     runner.wait_for_daily_or_world.return_value = ("world", "world")
     runner.wait_for_daily_grace = mock.Mock(return_value=(False, None))
 
-    with pytest.raises(errors.SlotHeld, match="pending"):
-        runner.process_slot(1)
+    result = runner.process_slot(1)
 
-    assert claim_state.pending_claim_day(claim_state.load_claim_state()["1"]) == 5
+    assert result.status == "no_daily" and "most likely landed" in result.detail
+    assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
     runner.click_claim_button.assert_not_called()
 
 
-def test_broken_day_one_is_not_evidence_of_pending_day_fourteen_acceptance(engine_files):
+def test_day_one_after_a_broken_streak_does_not_prove_an_unsure_day_fourteen(engine_files):
     claim_state.update_claim_state(1, 13)
     claim_state.mark_pending_claim(1, 14)
     runner = pending_runner(1)
     runner.min_claim_day = 2
     runner.detector.matches.side_effect = lambda _frame, name: (name == "restore_streak", 0.9)
 
-    with pytest.raises(errors.SlotHeld, match="pending"):
-        runner.process_slot(1)
+    assert runner.process_slot(1).status == "held"
 
     saved = claim_state.load_claim_state()["1"]
-    assert saved["claimed_day"] == 13 and claim_state.pending_claim_day(saved) == 14
+    assert saved["claimed_day"] == 13 and "pending_claim" not in saved
     runner.click_claim_button.assert_not_called()
 
 
@@ -108,19 +107,33 @@ def test_completed_slot_is_durable_before_the_next_slot_can_crash(run_environmen
     assert observed[0]["slots"][0]["status"] == "claimed_unverified"
 
 
-def test_boolean_pending_day_is_not_a_valid_day():
-    assert claim_state.pending_claim_day({"pending_claim": {"day": True}}) is None
+@pytest.mark.parametrize("note", [
+    {"day": True, "started_utc": "2026-09-29T01:20:00+00:00"},
+    {"day": 15, "started_utc": "2026-09-29T01:20:00+00:00"},
+    {"day": 5}, {"day": 5, "started_utc": "2026-09-29T01:20:00"}, {"day": 5, "started_utc": 7}, "invalid", None,
+])
+def test_a_note_that_makes_no_sense_is_dropped_and_proves_nothing(engine_files, note):
+    paths.CLAIM_STATE_PATH.write_text(json.dumps({"1": {"claimed_day": 4, "pending_claim": note}}), encoding="utf-8")
+    runner = pending_runner(6)
+
+    saved = runner.settle_pending_claim(1, 6, broken_streak=False)
+
+    assert saved == claim_state.load_claim_state()["1"] == {"claimed_day": 4}
 
 
-@pytest.mark.parametrize("pending, visible_day", [({"day": True}, 2), ({"day": 5}, 6), ("invalid", 6)])
-def test_invalid_pending_records_cannot_authorize_claims(engine_files, pending, visible_day):
-    paths.CLAIM_STATE_PATH.write_text(json.dumps({"1": {"pending_claim": pending}}), encoding="utf-8")
-    runner = pending_runner(visible_day)
+@pytest.mark.parametrize("offered", [5, 1, 9])
+def test_a_day_the_panel_offers_is_claimed_whatever_an_old_note_says(engine_files, offered):
+    claim_state.update_claim_state(1, 4)
+    claim_state.mark_pending_claim(1, 5)
+    runner = pending_runner(offered)
+    runner.slot_mismatch_policies = {1: "always"}
+    runner.read_and_save_receipt = mock.Mock()
 
-    with pytest.raises(errors.SlotHeld):
-        runner.process_slot(1)
+    result = runner.process_slot(1)
 
-    runner.click_claim_button.assert_not_called()
+    assert result.status == "claimed_unverified" and result.day == offered
+    saved = claim_state.load_claim_state()["1"]
+    assert saved["claimed_day"] == offered and "pending_claim" not in saved
 
 
 def test_maximum_day_hold_preserves_public_fallback_route(monkeypatch):

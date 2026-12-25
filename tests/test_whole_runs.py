@@ -23,7 +23,7 @@ def play(tmp_path):
         return pretend, runner.run()
 
     yield start
-    for pretend in games:
+    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
         pretend.uninstall()
 
 
@@ -106,6 +106,39 @@ def test_roblox_closing_part_way_ends_the_run_and_says_so(play):
     assert ROBLOX not in game.windows
     assert "Roblox closed during the run" in report.errors[0]
     assert outcomes(report) == {1: "failed", 2: "not_attempted"}
+
+
+# A claim the game never confirmed
+
+
+@pytest.mark.parametrize("trouble", [dict(refusals=2), dict(dead_clicks=2)])
+def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
+    first, report = play({1: Slot(streak=3, **trouble), 2: Slot()})
+    assert first.claims == [] and "never advanced" in report.errors[0]
+
+    second, report = play({1: Slot(streak=3), 2: Slot()})
+
+    went_perfectly(second, report)
+
+
+def test_a_streak_that_broke_after_an_unsure_claim_starts_again_at_day_one(play):
+    play({1: Slot(streak=3, refusals=2)})
+
+    game, report = play({1: Slot(streak=0, restore=True), 2: Slot()}, slot_mismatch_policies={1: "always"})
+
+    assert game.claims == [(1, 1), (2, 1)] and report.errors == []
+    assert not game.forbidden
+
+
+def test_an_unsure_claim_that_did_land_is_written_down_by_the_next_daily(play, tmp_path):
+    play({1: Slot(streak=3)}, setup=lambda game, _runner: setattr(game, "_accept_claim", lambda: None))
+    noted = json.loads((tmp_path / "claim_state.json").read_text(encoding="utf-8"))["1"]["pending_claim"]
+
+    game, report = play({1: Slot(streak=4)}, max_claim_day=4)
+
+    saved = json.loads((tmp_path / "claim_state.json").read_text(encoding="utf-8"))["1"]
+    assert (saved["claimed_day"], saved["claimed_utc"]) == (4, noted["started_utc"])
+    assert game.claims == [] and outcomes(report) == {1: "held"}  # Day 5 is over this run's limit
 
 
 # Another window in front
@@ -249,7 +282,7 @@ def app(tmp_path):
         return pretend, api
 
     yield start
-    for pretend in games:
+    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
         pretend.uninstall()
 
 

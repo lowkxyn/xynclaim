@@ -161,7 +161,7 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
 
     assert runner.click.call_count == 1
     saved = claim_state.load_claim_state()["1"]
-    assert saved["claimed_day"] == 4 and claim_state.pending_claim_day(saved) == 5
+    assert saved["claimed_day"] == 4 and saved["pending_claim"]["day"] == 5
 
 
 def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_files, fake_clock):
@@ -187,7 +187,7 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
     runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
     runner.read_claim_button.assert_called_once_with("claimed panel")
     saved = claim_state.load_claim_state()["1"]
-    assert saved["claimed_day"] == 4 and claim_state.pending_claim_day(saved) == 5
+    assert saved["claimed_day"] == 4 and saved["pending_claim"]["day"] == 5
 
 
 def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_files, fake_clock):
@@ -213,7 +213,7 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
         mock.call(*daily_panel.CLAIM_BUTTON),
     ]
     runner.read_claim_button.assert_called_once_with("daily")
-    assert claim_state.pending_claim_day(claim_state.load_claim_state()["1"]) == 5
+    assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
 
 
 def test_navigation_still_retries_a_recognized_source():

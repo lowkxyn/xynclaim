@@ -1,8 +1,6 @@
 """The plan for the slots: what's still to do, and whether today is the day to claim each one."""
 from __future__ import annotations
 
-from datetime import datetime
-
 from xynclaim import claim_state
 from xynclaim.errors import SlotHeld
 from xynclaim.reports import SlotResult
@@ -70,38 +68,23 @@ class SlotPlan:
     # Should this slot be claimed today?
 
     def settle_pending_claim(self, slot: int, day: int, broken_streak: bool) -> dict[str, object]:
-        """Finish off a claim an earlier run clicked but never saw land.
+        """Finish off a claim an earlier run clicked but never saw land. Returns the slot's saved record.
 
-        The panel offering the next day proves it landed. Anything else proves nothing,
-        so the slot is held. Returns the slot's saved record.
+        The panel decides. Offering the next day proves that claim landed. Offering any other day
+        means it didn't count, or the streak has broken since, so the note says nothing about today.
         """
         saved = claim_state.load_claim_state().get(str(slot), {})
-        pending_day = claim_state.pending_claim_day(saved)
-        if "pending_claim" in saved and pending_day is None:
-            raise SlotHeld(f"Slot {slot} has an invalid pending claim record; refusing input")
-        if pending_day is None:
+        if "pending_claim" not in saved:
             return saved
-        next_day = 1 if pending_day == 14 else pending_day + 1
-        if broken_streak or day != next_day:
-            raise SlotHeld(
-                f"Slot {slot} has an unresolved pending Day {pending_day} claim and "
-                f"currently shows Day {day}; refusing to click it again"
+        pending = claim_state.read_pending_claim(saved)
+        if pending is not None and not broken_streak and day == pending.day % 14 + 1:
+            claim_state.update_claim_state(
+                slot, pending.day, verification="reconciled", claimed_utc=pending.started_utc
             )
-        attempted_utc = saved["pending_claim"].get("started_utc")
-        try:
-            if datetime.fromisoformat(attempted_utc).tzinfo is None:
-                raise ValueError("attempt time has no timezone")
-        except (TypeError, ValueError) as error:
-            raise SlotHeld(
-                f"Slot {slot} has a pending claim with an invalid attempt time; refusing input"
-            ) from error
-        claim_state.update_claim_state(
-            slot, pending_day, verification="reconciled", claimed_utc=attempted_utc
-        )
-        self.log(
-            f"Slot {slot}: reconciled pending Day {pending_day}; the visible "
-            f"panel advanced to Day {day}"
-        )
+            self.log(f"Slot {slot}: the earlier Day {pending.day} claim did land. The game is on Day {day} now")
+        else:
+            claim_state.clear_pending_claim(slot)
+            self.log(f"Slot {slot}: an earlier claim was never confirmed. The game offers Day {day} now, so going by that")
         return claim_state.load_claim_state().get(str(slot), {})
 
     def outside_day_limits(self, slot: int, day: int) -> str | None:

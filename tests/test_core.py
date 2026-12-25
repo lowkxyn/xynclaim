@@ -1503,36 +1503,6 @@ class FinalAuditRegressionTests(unittest.TestCase):
             self.assertEqual(state["1"]["pending_claim"]["day"], 5)
             self.assertEqual(list(root.glob(".*.tmp")), [])
 
-    def test_pending_same_day_is_held_without_reclick(self):
-        runner = bare_runner()
-        runner.open_private_slot = mock.MagicMock()
-        runner.wait_for_daily_or_world = mock.MagicMock(return_value=("daily", "screen"))
-        runner.tap = mock.MagicMock()
-        runner.detect_claim_day = mock.MagicMock(return_value=5)
-        runner.click_claim_button = mock.MagicMock()
-        saved = {"1": {"next_day": 5, "pending_claim": {"day": 5}}}
-        with mock.patch.object(claim_state, "load_claim_state", return_value=saved), self.assertRaises(
-            errors.SlotHeld
-        ):
-            runner.process_slot(1)
-        runner.click_claim_button.assert_not_called()
-
-    def test_pending_claim_is_held_when_daily_is_no_longer_available(self):
-        runner = bare_runner()
-        runner.open_private_slot = mock.MagicMock()
-        runner.wait_for_daily_or_world = mock.MagicMock(return_value=("world", "screen"))
-        runner.tap = mock.MagicMock()
-        runner.wait_for_daily_grace = mock.MagicMock(return_value=(False, None))
-        runner.return_to_main_menu = mock.MagicMock()
-        pending = {"1": {"pending_claim": {"day": 5}}}
-        with mock.patch.object(
-            claim_state, "load_claim_state", return_value=pending
-        ), mock.patch.object(claim_state, "update_claim_state") as update_state:
-            with self.assertRaises(errors.SlotHeld):
-                runner.process_slot(1)
-
-        update_state.assert_not_called()
-
     def test_audio_mute_failure_rolls_back_every_touched_session(self):
         from pycaw.pycaw import AudioUtilities
 

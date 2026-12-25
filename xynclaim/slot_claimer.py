@@ -9,7 +9,7 @@ import numpy as np
 from xynclaim import claim_state
 from xynclaim.claim_state import DAILY_REWARDS
 from xynclaim.daily_panel import DailyPanel
-from xynclaim.errors import JoinCodeRejected, SlotHeld
+from xynclaim.errors import JoinCodeRejected
 from xynclaim.reports import PostClaimNavigationFailed, SlotResult
 from xynclaim.slot_plan import SlotPlan
 
@@ -148,11 +148,10 @@ class SlotClaimer(DailyPanel, SlotPlan):
     def no_daily_result(self, visit: Visit) -> SlotResult:
         slot = visit.slot
         saved = claim_state.load_claim_state().get(str(slot), {})
-        if "pending_claim" in saved and not self.inspect_only:
-            raise SlotHeld(
-                f"Slot {slot} has an unresolved pending claim; an absent daily "
-                "panel does not prove acceptance"
-            )
+        detail = "Daily panel did not appear after the world loaded"
+        if "pending_claim" in saved:
+            # Not proof: the panel may only have been slow. The note stays, and the next panel settles it.
+            detail = "No daily panel, so the last claim here most likely landed. The next daily will show it"
         day, reward = saved.get("claimed_day"), saved.get("reward")
         next_day, next_reward = saved.get("next_day"), saved.get("next_reward")
         if day:
@@ -170,7 +169,7 @@ class SlotClaimer(DailyPanel, SlotPlan):
             reward=reward,
             next_day=next_day,
             next_reward=next_reward,
-            detail="Daily panel did not appear after the world loaded",
+            detail=detail,
             server_route=visit.server_route,
         )
 

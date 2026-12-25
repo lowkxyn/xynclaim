@@ -60,13 +60,13 @@ point. If you click another app, the run stops safely instead of clicking blind.
 | claimed unverified | Claim accepted, but the popup couldn't be read |
 | claimed global locked | DBOG gave the "+10 Mastery Points" global-lock reward instead |
 | no daily | Already claimed today, or no panel appeared |
-| held | Not claimed on purpose (your min/max day rule, or an unresolved earlier click) |
+| held | Not claimed on purpose (one of your rules) |
 | unavailable / not attempted / failed | Slot missing, run stopped early, or an error |
 
 **Pending claims.** Just before clicking Claim, XynClaim writes down "about to claim Day N for
-slot X". If the run dies right then, it doesn't know whether the click landed. Next time it
-only clears that note when the panel proves it (the streak moved on). Until then the slot is held
-rather than risking a double click.
+slot X". If the run dies right then, it doesn't know whether the click landed, so next time the
+panel decides. If it moved on to the next day, the claim landed. If it offers any other day, that
+day isn't claimed yet and gets claimed as usual.
 
 ## What it stores (all on your PC)
 

@@ -210,7 +210,8 @@
 
   // The engine's hold messages are written for the log; players get the reason in plain words.
   const heldReason = (detail = "") => {
-    if (/pending/i.test(detail)) return "Last claim wasn't confirmed. Held so it can't claim twice; clears once the game shows it went through";
+    // Only in the history of older versions, which left a slot alone after a claim they weren't sure of.
+    if (/pending/i.test(detail)) return "The claim before it wasn't confirmed, so this run left the slot alone";
     if (/maximum claim day/i.test(detail)) return "Day is past your maximum claim day";
     if (/minimum claim day/i.test(detail)) return "Day is below your minimum claim day";
     if (/local history expected/i.test(detail)) return "Day doesn't match its history, so its streak rule held it";
