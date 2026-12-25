@@ -39,7 +39,7 @@ class SlotPlan:
     def plan_second_visits(self) -> None:
         """After the last slot, queue the Day 1 holds again if every sync slot is on Day 1."""
         sync_slots = {slot for slot in self.slots if self.slot_mismatch_policies.get(slot) == "sync"}
-        if self.position != len(self.slots) - 1 or not sync_slots or self.errors:
+        if self.position != len(self.slots) - 1 or not sync_slots:
             return
         on_day_one = {
             result.slot for result in self.results

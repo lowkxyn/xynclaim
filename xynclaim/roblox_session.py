@@ -11,9 +11,10 @@ from typing import Callable
 
 from xynclaim import APP_NAME, paths, pc_settings, roblox_window, vision, window_size
 from xynclaim.daily_panel import DailyPanel
-from xynclaim.errors import FocusLost
+from xynclaim.errors import FocusLost, RobloxBox
 from xynclaim.menus import MAIN_MENU_TIMEOUT
 from xynclaim.pc_settings import GRAPHICS_BARS
+from xynclaim.roblox_box import RECONNECT_BUTTON
 from xynclaim.roblox_window import GAME_URI, SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 
@@ -293,13 +294,15 @@ class RobloxSession(DailyPanel):
         """Get to where a run can start: DBOG's main menu, or the slot list if it's already there."""
         if already_running:
             try:
-                self.leave_whatever_is_open()
+                reconnected = self.leave_whatever_is_open()
                 self.wait_for(("main_menu", "slot_select"), MAIN_MENU_TIMEOUT, self.title_presser())
             except TimeoutError as error:
                 raise RuntimeError(
                     "Roblox is open, but DBOG's main menu didn't appear. "
                     "Go to the main menu in that window and run again"
                 ) from error
+            if reconnected:
+                self.wait_for_services()
             # Roblox swallows the first synthetic click after it is focused by hand.
             while not self.click(960, 300):
                 self.screenshot()
@@ -312,37 +315,60 @@ class RobloxSession(DailyPanel):
                     "DBOG's main menu never appeared. If Roblox is asking you to sign in, "
                     "sign in there and run again"
                 ) from error
-            self.log("Main menu visible — waiting for DBOG services to become interactive")
-            deadline = self.clock() + 25.0
-            while self.clock() < deadline:
-                self.check_stopped()
-                time.sleep(0.25)
+            self.wait_for_services()
         self.log("Main menu detected")
 
-    def leave_whatever_is_open(self) -> None:
+    def wait_for_services(self) -> None:
+        self.log("Main menu visible — waiting for DBOG services to become interactive")
+        deadline = self.clock() + 25.0
+        while self.clock() < deadline:
+            self.check_stopped()
+            time.sleep(0.25)
+
+    def leave_whatever_is_open(self) -> bool:
         """Roblox was open already, so DBOG can be showing anything. Set off for the main menu.
 
         In a server that's always through M, the same as after a slot. Clicking through the title
-        screen instead would fire abilities at the character.
+        screen instead would fire abilities at the character. True means Roblox had to reconnect.
         """
+        reconnected = self.reconnect_if_needed()
         screen = self.screenshot()
         if self.shows(screen, "main_menu", "slot_select"):
-            return
+            return reconnected
         self.log("Roblox is already open but not on the main menu; going there through the DBOG menu before starting")
-        if self.shows(screen, "server_menu", "private_panel"):
-            # These two have no way back, so go in and leave from there. Nothing is claimed on the way.
-            self.join_private_server()
-            self.find_daily_panel()
         for _ in range(3):
+            if self.shows(screen, "server_menu", "private_panel"):
+                # These two have no way back, so go in and leave from there. Nothing is claimed on the way.
+                self.join_private_server()
+                self.find_daily_panel()
             try:
                 self.leave_server()
-                return
+                break
             except TimeoutError:
                 # The title or a loading screen: DBOG's menu can't open yet.
                 self.log("DBOG menu didn't open; waiting for the main menu instead")
-            screen, _ = self.wait_for(("main_menu", "world"), MAIN_MENU_TIMEOUT, self.title_presser())
-            if not self.shows(screen, "world"):
-                return
+            screen, _ = self.wait_for(
+                ("main_menu", "slot_select", "server_menu", "private_panel", "world"),
+                MAIN_MENU_TIMEOUT, self.title_presser(),
+            )
+            if self.shows(screen, "main_menu", "slot_select"):
+                break
+        return reconnected
+
+    def reconnect_if_needed(self) -> bool:
+        """Press Reconnect if Roblox gave up on the connection meanwhile. False: it didn't."""
+        reconnected = False
+        deadline = self.clock() + 30.0
+        while True:
+            try:
+                self.screenshot()
+                return reconnected
+            except RobloxBox as box:
+                if not box.can_reconnect or self.clock() >= deadline:
+                    raise
+                self.log(f"{box}. Pressing Reconnect")
+            reconnected = self.click(*RECONNECT_BUTTON) or reconnected
+            time.sleep(5.0)
 
     def lower_graphics_in_game(self) -> None:
         """Drop to graphics bar 1 with Roblox's own Shift+F10, remembering where to go back to.

@@ -25,14 +25,22 @@ class Pausing(RobloxSession):
         self.pause_problem = ""
         self.game_ready = False
         while self.pause_event.is_set():
-            errors = list(self.errors)
-            self.put_everything_back(close_roblox=False)
-            # You may already be clicking around by now. What that spoils is in the log, but the run is fine.
-            self.errors = errors
+            self.put_back_for_now()
             self.bring_back()
             self.wait_for_resume()
             self.get_ready_again()
         self.game_ready = True
+
+    def put_back_for_now(self) -> None:
+        errors = list(self.errors)
+        self.put_everything_back(close_roblox=False)
+        # You may already be clicking around by now. What that spoils is in the log, but the run is fine.
+        self.errors = errors
+
+    def set_up_again(self) -> None:
+        """Start over with the game, without a pause."""
+        self.put_back_for_now()
+        self.open_game()
 
     def wait_for_resume(self) -> None:
         self.paused_since = time.monotonic()

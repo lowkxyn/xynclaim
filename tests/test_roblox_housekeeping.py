@@ -200,9 +200,9 @@ def test_already_open_on_a_loading_screen_falls_back_to_waiting():
 
     runner.click_transition.assert_not_called()
     runner.click_until_gone.assert_not_called()
-    assert [call.args[0] for call in runner.wait_for.call_args_list] == [
-        ("main_menu", "world"), ("main_menu", "slot_select"),
-    ]
+    waits = [call.args[0] for call in runner.wait_for.call_args_list]
+    assert waits[0] == ("main_menu", "slot_select", "server_menu", "private_panel", "world")
+    assert waits[-1] == ("main_menu", "slot_select")
 
 
 def test_fresh_launch_never_presses_m():

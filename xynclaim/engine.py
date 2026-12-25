@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from xynclaim import APP_VERSION, claim_state, mouse_keyboard, reports, roblox_window, server_access, vision
-from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RunStopped, SlotHeld, SlotUnavailable
+from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RobloxClosed, RunStopped, SlotHeld, SlotUnavailable
 from xynclaim.pausing import Pausing
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
 from xynclaim.roblox_window import RobloxGeometry
@@ -132,6 +132,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.paused = False  # standing still, with the PC back to normal
         self.paused_since = 0.0
         self.pause_problem = ""  # why Resume didn't work
+        self.last_slot_failed = False
         self.game_ready = False  # on DBOG's menu, so the slots can start or go on
         self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
         self._paused_seconds = 0.0
@@ -140,7 +141,7 @@ class DBOGRunner(Pausing, SlotClaimer):
     def run(self) -> RunReport:
         self.sync_day_one_seen = set()
         self.queue, self.position = list(self.slots), -1
-        self.game_ready = False
+        self.game_ready = self.last_slot_failed = False
         roblox_window.ensure_default_desktop()
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
         try:
@@ -209,7 +210,7 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.record_result(SlotResult(slot, status, day, seconds, detail=detail))
 
         try:
-            result = self.finish_slot(slot)
+            result = self.try_twice(slot)
         except (RunStopped, ResetPassed):
             raise
         except PostClaimNavigationFailed as error:
@@ -221,8 +222,12 @@ class DBOGRunner(Pausing, SlotClaimer):
             detail = str(error) + self.picture_of_failure(
                 f"slot_{slot}_post_result_navigation", ignored=(Exception, KeyboardInterrupt)
             )
-            self.errors.append(f"Slot {slot}: {detail}")
             self.log(f"Slot {slot}: RESULT PRESERVED — {detail}")
+            can_carry_on = self.back_to_the_menu(error.__cause__)
+            if not can_carry_on or isinstance(error.__cause__, OSError):  # a full disk is worth telling
+                self.errors.append(f"Slot {slot}: {detail}")
+            if can_carry_on:
+                return True
             self.skip_the_rest("Run stopped after post-result navigation failed")
             return False
         except SlotUnavailable as error:
@@ -251,11 +256,50 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.log(f"Slot {slot}: FAILED — {detail}")
             self.errors.append(f"Slot {slot}: {detail}")
             record("failed", detail)
+            # Two slots in a row means it isn't the slot.
+            if not self.last_slot_failed and self.back_to_the_menu(error):
+                self.last_slot_failed = True
+                return True
             self.skip_the_rest("Run stopped after an unrecognized or unsafe game state")
             return False
         self.record_result(result)
+        self.last_slot_failed = False
         remaining = len(self.queue) - self.position - 1
         self.log(f"Slot {slot}: complete ({remaining} remaining)")
+        return True
+
+    def try_twice(self, slot: int) -> SlotResult:
+        """finish_slot, and once more from the main menu if something went wrong.
+
+        If that was after clicking Claim, the note in claim_state.json is still there and
+        settle_pending_claim finds out what happened. So this can't claim a slot twice.
+        """
+        try:
+            return self.finish_slot(slot)
+        except (SlotUnavailable, SlotHeld, PostClaimNavigationFailed, FocusLost, RobloxClosed):
+            raise  # trying again wouldn't change these
+        except (RuntimeError, TimeoutError) as error:
+            detail = f"{type(error).__name__}: {error}" + self.picture_of_failure(f"slot_{slot}_first_try")
+            if not self.back_to_the_menu(error):
+                raise
+            self.log(f"Slot {slot}: trying again after {detail}")
+        return self.finish_slot(slot)
+
+    def back_to_the_menu(self, error: BaseException | None) -> bool:
+        """Something went wrong in a slot. Set the game up again, so it doesn't cost the other slots.
+
+        False means it didn't work, or shouldn't be tried: you left, or closed Roblox.
+        """
+        if isinstance(error, (FocusLost, RobloxClosed)) or not self.process_running():
+            return False
+        self.log("Something went wrong, so going back to the main menu")
+        try:
+            self.set_up_again()
+        except (RunStopped, FocusLost):
+            raise
+        except Exception as problem:
+            self.log(f"Couldn't get back to the main menu: {type(problem).__name__}: {problem}")
+            return False
         return True
 
     def leave_held_slot(self, slot: int) -> bool:
@@ -265,7 +309,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         except RunStopped:
             raise
         except Exception as error:
-            if self.left_for_a_pause(error):
+            if self.left_for_a_pause(error) or self.back_to_the_menu(error):
                 return True
             detail = f"Slot {slot}: held-result navigation failed: {type(error).__name__}: {error}"
             self.errors.append(detail)

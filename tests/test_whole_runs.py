@@ -52,8 +52,93 @@ def test_a_run_can_start_while_a_server_is_still_loading(play, seconds):
     went_perfectly(game, report)
 
 
+def test_a_closed_game_is_named_right_away(play):
+    for running in (True, False):
+        game, report = play({1: Slot()}, game=dict(running=running, screen="join_error"),
+                            setup=lambda game, _runner: setattr(game, "shut", True))
+
+        assert "Roblox won't let you into DBOG right now" in report.errors[0]
+        assert report.total_seconds < 60
+        assert not running or not input_sent(game)
+
+
+@pytest.mark.parametrize("code", [277, 278])
+def test_a_run_reconnects_first(play, code):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, game=dict(running=True, screen="disconnected", picked=2),
+                        setup=lambda game, _runner: setattr(game, "disconnect_code", code))
+
+    went_perfectly(game, report)
+    assert game.reconnects == 1
+
+
+@pytest.mark.parametrize("code", [264, 273])
+def test_reconnect_is_left_alone_when_the_account_plays_somewhere_else(play, code):
+    game, report = play({1: Slot(streak=3)}, game=dict(running=True, screen="disconnected"),
+                        setup=lambda game, _runner: setattr(game, "disconnect_code", code))
+
+    assert "This Roblox account is playing somewhere else" in report.errors[0]
+    assert not input_sent(game)
+
+
+@pytest.mark.parametrize("second", range(48, 175, 6))
+def test_losing_the_connection_part_way_costs_nothing(play, second):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        setup=lambda game, _runner: game.at(second, lambda: game.loses_connection()))
+
+    assert game.claims == [(1, 4), (2, 1)]
+    assert report.errors == [] and not game.forbidden and not game.elsewhere
+
+
+def test_the_connection_that_keeps_dropping_ends_the_run(play):
+    def drop_out_of_every_server(game, _runner):
+        game._enter_world = game.loses_connection
+
+    game, report = play({number: Slot(streak=3) for number in range(1, 6)}, setup=drop_out_of_every_server)
+
+    assert outcomes(report) == {1: "failed", 2: "failed", 3: "not_attempted", 4: "not_attempted", 5: "not_attempted"}
+    assert "Roblox lost the connection to DBOG (error 277)" in report.errors[0]
+
+
+def test_a_roblox_window_you_moved_is_sized_again(play):
+    def move(game):
+        game.windows[ROBLOX] = (300, 200, 1296, 759)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=lambda game, _runner: game.at(60, lambda: move(game)))
+
+    went_perfectly(game, report)
+
+
+def test_stop_while_a_slot_is_tried_again(play):
+    def setup(game, runner):
+        game.at(60, game.loses_connection)
+        game.at(75, runner.stop_event.set)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert report.errors == ["Run stopped by user"]
+    assert outcomes(report) == {1: "not_attempted", 2: "not_attempted"}
+
+
+def test_roblox_is_not_opened_again_when_you_close_it_during_a_second_try(play):
+    def setup(game, _runner):
+        game.at(60, game.loses_connection)
+        game.at(70, game.close_roblox)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert len([entry for entry in game.trace if entry[1] == "launch"]) == 2  # only the start of the run
+    assert ROBLOX not in game.windows
+    assert report.errors
+
+
+def test_a_join_that_is_refused_once_too_often_is_tried_again(play):
+    game, report = play({1: Slot(streak=3, join_refusals=2), 2: Slot()})
+
+    went_perfectly(game, report)
+
+
 def test_something_else_in_the_roblox_window_is_named_after_one_wait(play):
-    game, report = play({1: Slot()}, game=dict(running=True, screen="join_error"))
+    game, report = play({1: Slot()}, game=dict(running=True, screen="blank"))
 
     assert "Roblox is open, but DBOG's main menu didn't appear" in report.errors[0]
     assert report.total_seconds < 210
@@ -120,10 +205,18 @@ def test_roblox_closing_part_way_ends_the_run_and_says_so(play):
 # A claim the game never confirmed
 
 
-@pytest.mark.parametrize("trouble", [dict(refusals=2), dict(dead_clicks=2)])
+@pytest.mark.parametrize("trouble", [dict(refusals=1), dict(dead_clicks=2)])
+def test_a_claim_that_did_not_land_is_tried_again(play, trouble):
+    game, report = play({1: Slot(streak=3, **trouble), 2: Slot()})
+
+    went_perfectly(game, report)
+
+
+@pytest.mark.parametrize("trouble", [dict(refusals=99), dict(dead_clicks=99)])
 def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
-    first, report = play({1: Slot(streak=3, **trouble), 2: Slot()})
+    first, report = play({1: Slot(streak=3, **trouble), 2: Slot(daily=False)})
     assert first.claims == [] and "never advanced" in report.errors[0]
+    assert outcomes(report) == {1: "failed", 2: "no_daily"}
 
     second, report = play({1: Slot(streak=3), 2: Slot()})
 
@@ -131,7 +224,7 @@ def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
 
 
 def test_a_streak_that_broke_after_an_unsure_claim_starts_again_at_day_one(play):
-    play({1: Slot(streak=3, refusals=2)})
+    play({1: Slot(streak=3, refusals=99)})
 
     game, report = play({1: Slot(streak=0, restore=True), 2: Slot()}, slot_mismatch_policies={1: "always"})
 

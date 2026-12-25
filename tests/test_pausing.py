@@ -174,7 +174,7 @@ def test_a_game_that_shut_during_the_pause_keeps_the_run_paused(play):
     game, report = play({1: Slot(streak=3), 2: Slot()}, at_pause((300, shut), (400, resume), (900, stop)))
 
     assert game.claims == [(1, 4)]
-    assert moments(game, "Couldn't carry on: DBOG's main menu never appeared")
+    assert moments(game, "Couldn't carry on: Roblox won't let you into DBOG right now")
     assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
 
 

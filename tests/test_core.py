@@ -78,6 +78,7 @@ def bare_runner(**attrs):
         paused_since=0.0,
         pause_problem="",
         game_ready=False,
+        last_slot_failed=False,
         opened_roblox=False,
         capture=None,
         roblox_pid=None,

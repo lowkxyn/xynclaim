@@ -15,6 +15,7 @@ import numpy as np
 from xynclaim import paths, reports, roblox_window, server_access
 from xynclaim.errors import FocusLost, LookAgain, RobloxClosed, RunStopped, UnsafeGameState
 from xynclaim.reports import MAX_DIAGNOSTICS
+from xynclaim.roblox_box import roblox_box
 from xynclaim.roblox_window import ROBLOX_PROCESS
 
 POLL_INTERVAL = 0.12
@@ -222,6 +223,9 @@ class GameScreen:
                 break
         if geometry != self.geometry:
             raise RuntimeError("Roblox client geometry changed during the run")
+        box = roblox_box(picture)
+        if box is not None:
+            raise box
         return picture
 
     def save_diagnostic(self, screen: np.ndarray, label: str) -> Path:

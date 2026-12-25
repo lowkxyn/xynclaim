@@ -16,6 +16,15 @@ class RobloxClosed(RuntimeError):
     """Roblox itself is gone: closed, or it crashed."""
 
 
+class RobloxBox(RuntimeError):
+    """Roblox shows a box of its own over the game, so there's no game to look at. See roblox_box.py."""
+
+    def __init__(self, message: str, code: int | None = None, can_reconnect: bool = False) -> None:
+        super().__init__(message)
+        self.code = code
+        self.can_reconnect = can_reconnect
+
+
 class ResetPassed(Exception):
     """The daily reset came while the run was paused. The slots that were left have missed their day."""
 

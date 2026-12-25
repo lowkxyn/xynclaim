@@ -112,7 +112,7 @@ Add `--public-fallback` only if public-server entry is acceptable after a reject
 - Windows only; Roblox must remain visible and focused.
 - Only a 1920 × 1080 Roblox client area is supported.
 - Slot count is configured, not automatically counted from DBOG’s UI.
-- DBOG UI changes can invalidate references. XynClaim stops on an unknown state instead of continuing with blind input.
+- DBOG UI changes can invalidate references. XynClaim doesn't click on a screen it doesn't know. It goes back to the main menu, tries that slot once more, and stops when two slots in a row go wrong.
 - The app can classify the known global-lock receipt, but it does not OCR every reward toast.
 - DBOG’s missed-day behavior and reset time are not confirmed by official documentation.
 

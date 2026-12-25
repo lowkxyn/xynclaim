@@ -50,6 +50,7 @@ SCREENS = {
     "game_menu": ("game_menu",),
     "travel_menu": ("game_menu", "travel_menu"),
     "join_error": (),
+    "disconnected": (),
 }
 
 
@@ -335,6 +336,8 @@ class FakeGame:
         self.closes_politely = True
         self.another_run = False
         self.shut = False  # DBOG is down for an update
+        self.disconnect_code = 278  # what the Disconnected box says
+        self.reconnects = 0  # how many times Reconnect was pressed
         self.opens = True  # False: Roblox never shows a window
         self.awake = False
         self.load_seconds = load_seconds
@@ -483,6 +486,13 @@ class FakeGame:
         self.screen = "blank"
         self.show("join_error" if self.shut else "title", 15.0)
 
+    def loses_connection(self):
+        """Roblox drops out of the server, whatever DBOG was showing or loading."""
+        if ROBLOX in self.windows:
+            self.queue = [event for event in self.queue if event[2].__name__ not in {"change", "_enter_world"}]
+            self.disconnect_code = 277
+            self.show("disconnected")
+
     def close_roblox(self):
         if self.windows.pop(ROBLOX, None):
             self.note("roblox closed")
@@ -516,6 +526,14 @@ class FakeGame:
                 (960, 548, "(Error Code: 524)"),
                 (960, 627, "Leave"),
             ]
+        if self.screen == "disconnected":
+            labels += [
+                (960, 440, "Disconnected"),
+                (960, 527, "You were disconnected for being idle 20 minutes"),
+                (960, 548, f"(Error Code: {self.disconnect_code})"),
+                (868, 627, "Leave"),
+                (1053, 627, "Reconnect"),
+            ]
         if self.now < self.toast_until:
             labels.append((960, 80, "Daily reward"))
             slot = self.slots[self.slot]
@@ -537,6 +555,10 @@ class FakeGame:
         if self.screen == "daily" and self.slots[self.slot].restore:
             anchors += ("restore_streak",)
         pixels = np.zeros((1080, 1920, 4), dtype=np.uint8)
+        if self.screen in {"join_error", "disconnected"}:  # Roblox's own grey box
+            pixels[415:665, 760:1160] = (61, 59, 58, 255)
+        if self.screen == "disconnected":
+            pixels[609:645, 965:1140] = 255
         self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels()))
         return pixels
 
@@ -611,6 +633,14 @@ class FakeGame:
             self.all_selected = True
         elif key == "backspace":
             self.typed = ""
+        return True
+
+    def _click_disconnected(self, x, y):
+        if not inside((965, 609, 175, 36), x, y):
+            return False
+        self.reconnects += 1
+        self.show("blank", 0.5)
+        self.show("title", 12.0)
         return True
 
     def _click_title(self, _x, _y):

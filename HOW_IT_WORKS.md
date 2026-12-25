@@ -31,7 +31,7 @@ small reference images in `assets/reference/` and read with the built-in Windows
       XynClaim never clicks **Create Code**. "Shared code" types a friend's code, which is held in
       memory only and masked in the UI and logs.
    3. If private access is rejected and you enabled **Public last resort**, it uses Quick Join.
-      Otherwise the rejected shared code is cleared and later slots stop.
+      Otherwise the rejected shared code is cleared and, if a second try is refused too, later slots stop.
    4. Wait for the daily panel. If the world loads without one, the slot is recorded as "no daily".
    5. Read the day from the button ("Claim Day N"). The day has to read the same three times in a
       row before it's trusted, because the panel fades in.
@@ -51,6 +51,12 @@ The **Day 1** rule claims daily until a slot shows Day 1, then holds it until ev
 
 Every click checks first that Roblox is the foreground window and that nothing covers the click
 point. If you click another app, the run stops safely instead of clicking blind.
+
+**When something goes wrong** in a slot (a menu that doesn't open, a refused join, a lost connection),
+XynClaim goes back to the main menu and tries that slot once more. If that fails too it goes on with the
+next one, and after two bad slots in a row the run ends. A claim it isn't sure about is written down first,
+so a second try can't claim twice. If Roblox shows its "Disconnected" box, XynClaim presses Reconnect, but
+not when the account is playing on another device. It never reopens a Roblox you closed yourself.
 
 **Pausing** comes between two slots. The run finishes the slot it's on, does the same clean-up as at the
 end (sound, graphics, window size), and sends nothing until you press RESUME. Then it sets the game up
