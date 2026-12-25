@@ -260,6 +260,21 @@ class _LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
 
+def pc_is_locked() -> bool:
+    """Whether Windows shows its lock screen. Nothing can be seen or clicked then."""
+    wtsapi32 = ctypes.windll.wtsapi32
+    info, size = ctypes.POINTER(wintypes.LONG)(), wintypes.DWORD()
+    this_server, this_session, session_info_ex = None, -1, 25
+    if not wtsapi32.WTSQuerySessionInformationW(
+        this_server, this_session, session_info_ex, ctypes.byref(info), ctypes.byref(size)
+    ):
+        return False  # not known, so let the run find out
+    try:
+        return info[4] == 0  # SessionFlags: 0 locked, 1 unlocked
+    finally:
+        wtsapi32.WTSFreeMemory(info)
+
+
 def seconds_since_last_input() -> float:
     """How long nobody has touched the mouse or keyboard."""
     last = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)

@@ -31,6 +31,7 @@ IN_APP_SECONDS = 10.0
 # The same after pressing PAUSE there: it only has to finish the slot, so it doesn't keep you waiting.
 IN_APP_PAUSING_SECONDS = 1.5
 # How long another window may be in front before the run stops. Nothing is sent meanwhile.
+COVERED_SECONDS = 10.0  # how long a window may lie over a button before the run stops
 AWAY_SECONDS = {
     "another app": 1.5,  # a pop-up can come and go by itself
     "windows": 10.0,  # the taskbar, Alt+Tab and Start are on the way to somewhere
@@ -94,17 +95,27 @@ class GameScreen:
                 self.geometry.top + y,
             )
             if target_process.lower() != ROBLOX_PROCESS:
-                raise FocusLost(
-                    f"Roblox click point ({x}, {y}) is obstructed by "
-                    f"{target_process or 'an unknown window'}"
-                )
+                self.wait_for_a_clear_spot(target_process)
 
         try:
             click_guard()
             self.input.click(x, y, click_guard, before_button_send)
         except LookAgain:
             return False
+        self._covered_since = None
         return True
+
+    def wait_for_a_clear_spot(self, program: str) -> None:
+        """Something lies over the button. A notification goes away by itself, so look again for a while."""
+        if self._covered_since is None:
+            self._covered_since = self.clock()
+        if self.clock() - self._covered_since < COVERED_SECONDS:
+            time.sleep(0.25)
+            raise LookAgain
+        self._covered_since = None
+        if program.lower() == "msedgewebview2.exe":  # Roblox shows its web pages in one of these
+            raise FocusLost("Roblox is showing a sign-in or web page over the game. Finish that and run again")
+        raise FocusLost(f"{program or 'Another window'} is over a button in Roblox. Move or close it and run again")
 
     def point_at(self, x: int, y: int) -> bool:
         """Put the cursor somewhere in the game without clicking. False means it didn't, like click."""

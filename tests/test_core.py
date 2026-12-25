@@ -75,6 +75,7 @@ def bare_runner(**attrs):
         bring_back=lambda: None,
         pause_event=threading.Event(),
         paused=False,
+        _covered_since=None,
         paused_since=0.0,
         pause_problem="",
         game_ready=False,
@@ -494,10 +495,13 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         with mock.patch.object(
             roblox_window, "process_name_at_screen_point", return_value="MorisMacroMaker.exe"
-        ), self.assertRaises(errors.FocusLost) as context:
-            runner.click(1520, 625)
+        ), mock.patch.object(time, "sleep"):
+            self.assertFalse(runner.click(1520, 625))  # it may go away by itself
+            runner._covered_since -= 11
+            with self.assertRaises(errors.FocusLost) as context:
+                runner.click(1520, 625)
 
-        self.assertIn("obstructed by MorisMacroMaker.exe", str(context.exception))
+        self.assertIn("MorisMacroMaker.exe is over a button in Roblox", str(context.exception))
         runner.input.click.assert_not_called()
 
     def test_click_accepts_an_unobstructed_roblox_point(self):

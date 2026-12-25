@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from fake_game import OTHER_APP, ROBLOX, TASKBAR, XYNCLAIM, Slot
+from fake_game import OTHER_APP, PROCESS_NAMES, ROBLOX, TASKBAR, XYNCLAIM, Slot
 
 
 def outcomes(report):
@@ -221,6 +221,66 @@ def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
     second, report = play({1: Slot(streak=3), 2: Slot()})
 
     went_perfectly(second, report)
+
+
+# The PC itself
+
+
+@pytest.mark.parametrize("seconds", [0.5, 5, 9])
+@pytest.mark.parametrize("covers_from", range(24, 60, 4))
+def test_a_notification_over_a_button_is_waited_for(play, seconds, covers_from):
+    def setup(game, _runner):
+        def show():
+            game.windows[OTHER_APP] = (0, 0, 2560, 1440)
+            game.on_top.add(OTHER_APP)
+            game.after(seconds, lambda: (game.on_top.discard(OTHER_APP), game.windows.pop(OTHER_APP, None)))
+
+        game.at(covers_from, show)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    went_perfectly(game, report)
+
+
+@pytest.mark.parametrize("program, words", [
+    ("Notepad.exe", "Notepad.exe is over a button"), ("msedgewebview2.exe", "sign-in or web page"),
+])
+def test_a_window_that_stays_over_a_button_ends_the_run(play, monkeypatch, program, words):
+    def setup(game, _runner):
+        def show():
+            game.windows[OTHER_APP] = (0, 0, 2560, 1440)
+            game.on_top.add(OTHER_APP)
+
+        monkeypatch.setitem(PROCESS_NAMES, 6060, program)
+        game.at(30, show)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert words in report.errors[0] and not game.elsewhere
+
+
+def test_a_roblox_that_updates_itself_first_is_waited_for(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup=lambda game, _runner: setattr(game, "launch_seconds", 150))
+
+    went_perfectly(game, report)
+
+
+def test_a_locked_pc_is_called_that(play):
+    game, report = play({1: Slot(streak=3)}, setup=lambda game, _runner: setattr(game, "locked", True))
+
+    assert "The PC is locked" in report.errors[0] and outcomes(report) == {1: "not_attempted"}
+    assert not any(kind in {"click", "launch"} for _when, kind, _detail in game.trace)
+
+
+@pytest.mark.parametrize("seconds", [0, 0.5, 3])
+def test_a_roblox_that_takes_a_moment_to_close_is_no_problem(play, seconds):
+    def setup(game, _runner):
+        game.closes_politely, game.exit_seconds = False, seconds
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, close_when_done=True)
+
+    went_perfectly(game, report)
+    assert ROBLOX not in game.windows
 
 
 # Odd panels, joins and slots

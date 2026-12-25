@@ -17,6 +17,8 @@ from xynclaim.pc_settings import GRAPHICS_BARS
 from xynclaim.roblox_box import RECONNECT_BUTTON
 from xynclaim.roblox_window import GAME_URI, SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
+LAUNCH_TIMEOUT = 180.0  # Roblox may have to update itself first
+
 
 class RobloxSession(DailyPanel):
     """Everything around the claiming: starting, settings, closing."""
@@ -276,7 +278,7 @@ class RobloxSession(DailyPanel):
         self.check_stopped()
         roblox_window.launch_roblox_on_default_desktop(GAME_URI)
 
-        deadline = self.clock() + 75.0
+        deadline = self.clock() + LAUNCH_TIMEOUT
         while self.clock() < deadline:
             self.check_stopped()
             geometry = roblox_window.find_roblox_window()
@@ -433,7 +435,9 @@ class RobloxSession(DailyPanel):
             forced = True
             if not ctypes.windll.kernel32.TerminateProcess(self.roblox_handle, 1):
                 raise RuntimeError("Windows couldn't force-close Roblox")
-            time.sleep(0.3)
+            deadline = self.clock() + 5.0  # Windows can take a moment to clear it away
+            while self.clock() < deadline and self.process_running():
+                time.sleep(0.2)
         if self.process_running():
             raise RuntimeError("Roblox is still running after the close request")
         self.log("Roblox force-closed" if forced else "Roblox closed")

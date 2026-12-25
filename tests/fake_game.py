@@ -22,6 +22,7 @@ import sys
 import time
 import weakref
 from collections import deque
+from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -250,6 +251,16 @@ class User32(WindowsCalls):
     SetActiveWindow = SetFocus = SetThreadDesktop = keybd_event = mouse_event = _nothing
 
 
+class Wtsapi32(WindowsCalls):
+    def WTSQuerySessionInformationW(self, _server, _session, _kind, info, _size):
+        self.info = (wintypes.LONG * 6)(1, 0, 1, 0, 0 if self.game.locked else 1)
+        info._obj.contents = self.info
+        return 1
+
+    def WTSFreeMemory(self, _info):
+        return None
+
+
 class Kernel32(WindowsCalls):
     def GetCurrentThreadId(self):
         return 1
@@ -270,7 +281,7 @@ class Kernel32(WindowsCalls):
 
     def TerminateProcess(self, handle, _code):
         self.game.note("terminated", handle)
-        self.game.close_roblox()
+        self.game.after(self.game.exit_seconds, self.game.close_roblox) if self.game.exit_seconds else self.game.close_roblox()
         return 1
 
     def GetPriorityClass(self, _handle):
@@ -335,7 +346,10 @@ class FakeGame:
         self.front_since = 0.0  # when Roblox last came to the front
         self.last_touched = self.now  # when the player last used the mouse or keyboard
         self.focus_allowed = True
+        self.launch_seconds = 4.0
         self.closes_politely = True
+        self.exit_seconds = 0.0  # how long Windows needs to end it by force
+        self.locked = False  # Windows' lock screen
         self.another_run = False
         self.shut = False  # DBOG is down for an update
         self.disconnect_code = 278  # what the Disconnected box says
@@ -475,7 +489,7 @@ class FakeGame:
         if ROBLOX in self.windows or not self.opens:
             return True
 
-        self.after(4.0, self.open_roblox)
+        self.after(self.launch_seconds, self.open_roblox)
         return True
 
     def open_roblox(self):
@@ -807,7 +821,7 @@ class FakeGame:
         }
         self.swap(ocr, "ocr_lines", self.read_labels)
         self.swap(os, "fsync", lambda _file: None)  # waiting for the disk is most of a pretend run
-        self.swap(ctypes, "windll", SimpleNamespace(user32=User32(self), kernel32=Kernel32(self)))
+        self.swap(ctypes, "windll", SimpleNamespace(user32=User32(self), kernel32=Kernel32(self), wtsapi32=Wtsapi32(self)))
         for module_name, module in list(sys.modules.items()):
             if not module_name.startswith("xynclaim"):
                 continue

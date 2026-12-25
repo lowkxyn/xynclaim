@@ -264,7 +264,7 @@
       } else {
         kind = "bad";
         tag = "Issue";
-        text = String(result.detail || result.status || "").replaceAll("_", " ");
+        text = String(result.detail || result.status || "").replace(/^[A-Z]\w+(Error|State): |; diagnostic: \S+/g, "").replaceAll("_", " ");
       }
     } else if (state.running && slot === state.currentSlot) {
       kind = "live";

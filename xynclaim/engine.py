@@ -131,6 +131,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.pause_event = pause_event or threading.Event()  # set: you want a pause. Cleared: carry on
         self.paused = False  # standing still, with the PC back to normal
         self.paused_since = 0.0
+        self._covered_since: float | None = None  # when a window was first seen over the button to click
         self.pause_problem = ""  # why Resume didn't work
         self.last_slot_failed = False
         self.game_ready = False  # on DBOG's menu, so the slots can start or go on
@@ -143,9 +144,12 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.queue, self.position = list(self.slots), -1
         self.game_ready = self.last_slot_failed = False
         roblox_window.ensure_default_desktop()
+        self._covered_since = None
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
         try:
             self.check_stopped()
+            if roblox_window.pc_is_locked():
+                raise RuntimeError("The PC is locked, and a run needs its screen. Leave it on and unlocked")
             self.acquire_run_mutex()
             self.open_game_or_pause()
             self.visit_slots()

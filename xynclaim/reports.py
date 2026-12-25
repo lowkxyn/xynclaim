@@ -85,7 +85,8 @@ def what_went_wrong(errors: list) -> str:
     if not errors:
         return ""
     text = re.sub(r"; diagnostic: \S+", "", str(errors[0]))
-    return re.sub(r"\b[A-Z][A-Za-z]+(Error|State|Closed|Lost|Result|Failed): ", "", text)
+    text = re.sub(r"\b[A-Z][A-Za-z]+(Error|State|Closed|Lost|Result|Failed): ", "", text)
+    return re.sub(r"^(Slot \d+): (?=\1\b)", "", text)
 
 
 def render_text_report(report: RunReport) -> str:

@@ -8,10 +8,10 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from xynclaim import claim_state, engine, paths, reports
+from xynclaim import bridge, claim_state, engine, paths, reports
 from xynclaim import app as xynclaim_app
 from xynclaim import schedule
-from xynclaim.settings import default_settings, load_settings, save_settings
+from xynclaim.settings import default_settings, load_settings, next_daily_reset, save_settings
 from xynclaim.stats import summarize
 from xynclaim.bridge import XynClaimAPI
 
@@ -229,6 +229,21 @@ def test_streak_validates_days_and_shows_unread_claim(tmp_path, monkeypatch):
     assert streak["next_day"] is None
     assert streak["next_reward"] is None
     assert streak["claimed_today"] == "Claimed (popup not read)"
+
+
+@pytest.mark.parametrize("now, claimed, today", [
+    ("2026-12-25T00:40", "2026-12-25T00:31", True),  # still the evening before in New York
+    ("2026-12-25T23:30", "2026-12-25T00:31", True),
+    ("2026-12-26T00:10", "2026-12-25T00:31", False),
+    ("2026-12-25T00:40", "2026-12-24T23:50", False),
+])
+def test_claimed_today_goes_by_the_daily_reset(tmp_path, monkeypatch, now, claimed, today):
+    api = XynClaimAPI(tmp_path / "settings.json")
+    reset = next_daily_reset(datetime.fromisoformat(now + "+00:00"))
+    monkeypatch.setattr(bridge, "next_daily_reset", lambda: reset)
+    monkeypatch.setattr(api, "_all_history", lambda: [run_record(claimed + ":00+00:00", [slot(1, 4, "claimed_verified")])])
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
+    assert bool(api.get_streak()["slots"][0]["claimed_today"]) is today
 
 
 def test_csv_preserves_commas_quotes_and_newlines(tmp_path, monkeypatch):

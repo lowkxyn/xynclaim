@@ -100,7 +100,7 @@ Uninstalling removes the app but keeps this folder, so your history survives a r
 ## What it sends anywhere
 
 Nothing, unless you add a Discord webhook. Then after each run it posts one summary: counts
-(claimed, locked, no daily, issues), the duration, whether it used your server or a shared code,
+(claimed, locked, no daily, issues), the first problem if there was one, the duration, whether it used your server or a shared code,
 and one line per slot (status, day, reward). Server codes, screenshots and receipts are never
 included. Only `discord.com` webhook URLs are accepted, and redirects are refused.
 

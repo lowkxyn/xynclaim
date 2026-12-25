@@ -745,14 +745,14 @@ class XynClaimAPI:
     def get_streak(self) -> dict[str, object]:
         settings = self._settings()
         state = claim_state.load_claim_state()
-        today = datetime.now().astimezone().date()
+        last_reset = next_daily_reset() - timedelta(days=1)
         todays_rewards: dict[int, str | None] = {}
         for record in self._all_history():
             try:
-                local_date = datetime.fromisoformat(record["started_utc"]).astimezone().date()
-            except (OSError, OverflowError, KeyError, TypeError, ValueError):
+                since_the_reset = datetime.fromisoformat(record["started_utc"]) >= last_reset
+            except (KeyError, TypeError, ValueError):
                 continue
-            if local_date == today:
+            if since_the_reset:
                 for result in record.get("slots", []):
                     if isinstance(result, dict) and str(result.get("status", "")).startswith("claimed_"):
                         if isinstance(result.get("slot"), int) and not isinstance(result["slot"], bool):

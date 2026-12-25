@@ -48,6 +48,7 @@ def run_environment(monkeypatch, engine_files):
     winapi.user32.GetForegroundWindow.return_value = geometry.hwnd
     monkeypatch.setattr(ctypes, "windll", winapi)
     monkeypatch.setattr(roblox_window, "ensure_default_desktop", mock.Mock())
+    monkeypatch.setattr(roblox_window, "pc_is_locked", lambda: False)
     monkeypatch.setattr(pc_settings, "keep_display_awake", mock.Mock())
     monkeypatch.setattr(pc_settings, "release_display_awake", mock.Mock())
     monkeypatch.setattr(paths, "GRAPHICS_RESTORE_PATH", engine_files / "graphics_restore.json")
