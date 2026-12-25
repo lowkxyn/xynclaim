@@ -1,12 +1,17 @@
 ﻿import argparse
+import ctypes
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import pydirectinput
+
 from xynclaim import engine as claimer
+from xynclaim import errors
 
 
 def bare_runner(**attrs):
@@ -125,12 +130,12 @@ class ValidationTests(unittest.TestCase):
         controls = claimer.DirectInput.__new__(claimer.DirectInput)
         controls._send_unicode_character = mock.Mock()
         with mock.patch.object(
-            claimer.pydirectinput, "keyDown", return_value=True
+            pydirectinput, "keyDown", return_value=True
         ) as key_down, mock.patch.object(
-            claimer.pydirectinput, "keyUp", return_value=True
+            pydirectinput, "keyUp", return_value=True
         ) as key_up, mock.patch.object(
-            claimer.pydirectinput, "press", return_value=True
-        ) as press, mock.patch.object(claimer.pydirectinput, "write") as write:
+            pydirectinput, "press", return_value=True
+        ) as press, mock.patch.object(pydirectinput, "write") as write:
             controls.replace_text("Az_1", focus_guard)
 
         self.assertEqual(key_down.call_args_list, [mock.call("ctrl")])
@@ -364,8 +369,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("no confirmation"))
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.save_diagnostic = mock.MagicMock(return_value=Path("diagnostic_join_rejected.png"))
-        with mock.patch.object(claimer.time, "sleep"), self.assertRaises(
-            claimer.JoinCodeRejected
+        with mock.patch.object(time, "sleep"), self.assertRaises(
+            errors.JoinCodeRejected
         ) as context:
             runner.open_private_slot(1)
         return str(context.exception)
@@ -381,7 +386,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         self.assertNotIn("TOPSECRET", message)
 
     def test_partial_shared_code_input_is_marked_for_cleanup_on_stop_or_focus_loss(self):
-        for failure in (claimer.RunStopped(), claimer.FocusLost("lost focus")):
+        for failure in (errors.RunStopped(), errors.FocusLost("lost focus")):
             with self.subTest(failure=type(failure).__name__):
                 runner = bare_runner(access_mode="shared", server_code="TOPSECRET")
                 runner.screenshot = mock.MagicMock(return_value="screen")
@@ -393,7 +398,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
                 runner.input = mock.MagicMock()
                 runner.input.replace_text.side_effect = failure
                 runner.detector.matches.return_value = (True, 1.0)
-                with mock.patch.object(claimer.time, "sleep"), self.assertRaises(
+                with mock.patch.object(time, "sleep"), self.assertRaises(
                     type(failure)
                 ):
                     runner.open_private_slot(1)
@@ -430,7 +435,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
     def test_slot_above_configured_limit_raises_before_touching_the_screen(self):
         runner = bare_runner(configured_slot_count=3)
         runner.wait_for = mock.MagicMock(side_effect=AssertionError("should not be called"))
-        with self.assertRaises(claimer.SlotUnavailable) as context:
+        with self.assertRaises(errors.SlotUnavailable) as context:
             runner.open_private_slot(4)
         self.assertIn("Slot 4", str(context.exception))
         self.assertIn("3-slot limit", str(context.exception))
@@ -443,7 +448,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         with mock.patch.object(
             claimer, "process_name_at_screen_point", return_value="MorisMacroMaker.exe"
-        ), self.assertRaises(claimer.FocusLost) as context:
+        ), self.assertRaises(errors.FocusLost) as context:
             runner.click(1520, 625)
 
         self.assertIn("obstructed by MorisMacroMaker.exe", str(context.exception))
@@ -463,7 +468,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         process_at_point.assert_called_once_with(1430, 645)
         runner.input.click.assert_called_once_with(1420, 625, mock.ANY, 1)
         runner.stop_event.set()
-        with self.assertRaises(claimer.RunStopped):
+        with self.assertRaises(errors.RunStopped):
             runner.input.click.call_args.args[2]()
 
     def test_navigation_uses_the_exact_confirmed_click_sequence(self):
@@ -480,7 +485,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.require_focus = mock.MagicMock()
         runner.input = mock.MagicMock()
 
-        with mock.patch.object(claimer.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             runner.open_private_slot(3)
 
         self.assertEqual(
@@ -509,8 +514,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.click_transition = mock.MagicMock(side_effect=TimeoutError("server menu absent"))
         runner.wait_for = mock.MagicMock(side_effect=TimeoutError("still absent after the load grace"))
 
-        with mock.patch.object(claimer.time, "sleep"), self.assertRaises(
-            claimer.SlotUnavailable
+        with mock.patch.object(time, "sleep"), self.assertRaises(
+            errors.SlotUnavailable
         ) as context:
             runner.open_private_slot(2)
 
@@ -523,8 +528,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.click_transition = mock.MagicMock(side_effect=TimeoutError("server menu absent"))
         runner.wait_for = mock.MagicMock(side_effect=TimeoutError("still absent after the load grace"))
 
-        with mock.patch.object(claimer.time, "sleep"), self.assertRaises(
-            claimer.UnsafeGameState
+        with mock.patch.object(time, "sleep"), self.assertRaises(
+            errors.UnsafeGameState
         ) as context:
             runner.open_private_slot(2)
 
@@ -547,8 +552,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("not accepted"))
         runner.save_diagnostic = mock.MagicMock(return_value=Path("join.png"))
 
-        with mock.patch.object(claimer.time, "sleep"), self.assertRaises(
-            claimer.JoinCodeRejected
+        with mock.patch.object(time, "sleep"), self.assertRaises(
+            errors.JoinCodeRejected
         ) as context:
             runner.open_private_slot(1)
 
@@ -629,8 +634,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.tap = mock.MagicMock()
         runner.detect_claim_day = mock.MagicMock(return_value=5)
         runner.click_claim_button = mock.MagicMock(return_value="screen-after-claim")
-        runner.read_receipt_rewards = mock.MagicMock(side_effect=claimer.FocusLost("focus changed"))
-        runner.screenshot = mock.MagicMock(side_effect=claimer.FocusLost("focus changed"))
+        runner.read_receipt_rewards = mock.MagicMock(side_effect=errors.FocusLost("focus changed"))
+        runner.screenshot = mock.MagicMock(side_effect=errors.FocusLost("focus changed"))
 
         with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
             claimer, "update_claim_state"
@@ -740,7 +745,7 @@ class ProcessSlotTests(unittest.TestCase):
 
     def test_public_fallback_is_opt_in_and_runs_only_after_private_rejection(self):
         runner = bare_runner(allow_public_fallback=True)
-        private = mock.MagicMock(side_effect=claimer.JoinCodeRejected("rejected"))
+        private = mock.MagicMock(side_effect=errors.JoinCodeRejected("rejected"))
         fallback = mock.MagicMock()
         runner.open_private_slot = private
         runner.open_public_fallback = fallback
@@ -758,10 +763,10 @@ class ProcessSlotTests(unittest.TestCase):
 
     def test_private_rejection_does_not_use_public_fallback_without_opt_in(self):
         runner = bare_runner(allow_public_fallback=False)
-        runner.open_private_slot = mock.MagicMock(side_effect=claimer.JoinCodeRejected("rejected"))
+        runner.open_private_slot = mock.MagicMock(side_effect=errors.JoinCodeRejected("rejected"))
         runner.open_public_fallback = mock.MagicMock()
 
-        with self.assertRaises(claimer.JoinCodeRejected):
+        with self.assertRaises(errors.JoinCodeRejected):
             runner.process_slot(1)
 
         runner.open_public_fallback.assert_not_called()
@@ -846,7 +851,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         runner.process_running = mock.MagicMock(return_value=False)
         runner.process_slot = mock.MagicMock(
             side_effect=[
-                claimer.SlotUnavailable("Slot 1 stayed unavailable after selection"),
+                errors.SlotUnavailable("Slot 1 stayed unavailable after selection"),
                 claimer.SlotResult(slot=2, status="no_daily", day=None, seconds=0.1),
             ]
         )
@@ -934,12 +939,12 @@ class SafeNavigationTests(unittest.TestCase):
         runner.detector.matches.return_value = (False, 0.0)
 
         def wait_for(_target, _timeout, on_frame):
-            with mock.patch.object(claimer.time, "monotonic", return_value=2.0):
+            with mock.patch.object(time, "monotonic", return_value=2.0):
                 on_frame("title-screen", 0.0)
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
-        with mock.patch.object(claimer.time, "monotonic", return_value=0.0), mock.patch.object(
+        with mock.patch.object(time, "monotonic", return_value=0.0), mock.patch.object(
             claimer, "roblox_focused", return_value=True
         ):
             runner.wait_for_main_menu(5.0)
@@ -952,12 +957,12 @@ class SafeNavigationTests(unittest.TestCase):
         runner.detector.matches.return_value = (False, 0.0)
 
         def wait_for(_target, _timeout, on_frame):
-            with mock.patch.object(claimer.time, "monotonic", return_value=2.0):
+            with mock.patch.object(time, "monotonic", return_value=2.0):
                 on_frame("title-screen", 0.0)
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
-        with mock.patch.object(claimer.time, "monotonic", return_value=0.0), mock.patch.object(
+        with mock.patch.object(time, "monotonic", return_value=0.0), mock.patch.object(
             claimer, "roblox_focused", return_value=False
         ):
             runner.wait_for_main_menu(5.0)
@@ -970,12 +975,12 @@ class SafeNavigationTests(unittest.TestCase):
         runner.detector.matches.return_value = (True, 0.99)
 
         def wait_for(_target, _timeout, on_frame):
-            with mock.patch.object(claimer.time, "monotonic", return_value=2.0):
+            with mock.patch.object(time, "monotonic", return_value=2.0):
                 on_frame("world-screen", 0.0)
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
-        with mock.patch.object(claimer.time, "monotonic", return_value=0.0):
+        with mock.patch.object(time, "monotonic", return_value=0.0):
             runner.wait_for_main_menu(5.0)
 
         runner.click.assert_not_called()
@@ -991,12 +996,12 @@ class SafeNavigationTests(unittest.TestCase):
                 )
 
                 def wait_for(_target, _timeout, on_frame):
-                    with mock.patch.object(claimer.time, "monotonic", return_value=2.0):
+                    with mock.patch.object(time, "monotonic", return_value=2.0):
                         on_frame("unsafe-screen", 0.0)
                     return "main-screen", 1.0
 
                 runner.wait_for = mock.MagicMock(side_effect=wait_for)
-                with mock.patch.object(claimer.time, "monotonic", return_value=0.0):
+                with mock.patch.object(time, "monotonic", return_value=0.0):
                     runner.wait_for_main_menu(5.0)
 
                 runner.click.assert_not_called()
@@ -1029,7 +1034,7 @@ class SafeNavigationTests(unittest.TestCase):
             events.append("click")
 
         runner.click = mock.MagicMock(side_effect=send_claim)
-        with mock.patch.object(claimer.time, "sleep"):
+        with mock.patch.object(time, "sleep"):
             self.assertEqual(runner.click_claim_button(1, 5, lambda frame: events.append("validated")), "daily")
         self.assertEqual(events, ["panel", "validated", "pending", "click"])
         runner.mark_pending_claim.assert_called_once_with(1, 5)
@@ -1042,7 +1047,7 @@ class SafeNavigationTests(unittest.TestCase):
         runner.click = mock.MagicMock()
 
         validate_source = mock.MagicMock()
-        with self.assertRaises(claimer.UnsafeGameState):
+        with self.assertRaises(errors.UnsafeGameState):
             runner.click_claim_button(1, 5, validate_source)
 
         validate_source.assert_not_called()
@@ -1057,8 +1062,8 @@ class WindowLifecycleTests(unittest.TestCase):
             claimer, "_client_geometry", side_effect=[None, replacement]
         ) as client_geometry, mock.patch.object(
             claimer, "find_roblox_window", return_value=replacement
-        ) as find_window, mock.patch.object(claimer.time, "monotonic", return_value=0), mock.patch.object(
-            claimer.time, "sleep"
+        ) as find_window, mock.patch.object(time, "monotonic", return_value=0), mock.patch.object(
+            time, "sleep"
         ):
             stable = claimer.wait_for_stable_geometry(111, timeout=1.0, stable_for=0.0)
 
@@ -1075,7 +1080,7 @@ class WindowLifecycleTests(unittest.TestCase):
             runner = bare_runner()
             with mock.patch.object(claimer, "REPORT_DIR", root), mock.patch.object(
                 claimer, "LIVE_LOG_PATH", live_log
-            ), mock.patch.object(claimer.ctypes.windll, "kernel32", kernel32):
+            ), mock.patch.object(ctypes.windll, "kernel32", kernel32):
                 kernel32.GetLastError.return_value = 183
                 with self.assertRaisesRegex(RuntimeError, "already controlling"):
                     runner.acquire_run_mutex()
@@ -1106,7 +1111,7 @@ class DirectInputClickTests(unittest.TestCase):
 
         with mock.patch.object(claimer, "focus_roblox", return_value=True), mock.patch.object(
             claimer, "_client_geometry", return_value=geometry
-        ), mock.patch.object(claimer.pydirectinput, "click") as legacy_click, mock.patch(
+        ), mock.patch.object(pydirectinput, "click") as legacy_click, mock.patch(
             "time.sleep"
         ):
             direct_input.click(960, 540, focus_guard)
@@ -1142,8 +1147,8 @@ class DisplayCleanupHelperTests(unittest.TestCase):
     display mode, power state, or mouse event is ever touched."""
 
     def test_keep_display_awake_sets_continuous_system_and_display_flags(self):
-        with mock.patch.object(claimer.ctypes.windll, "kernel32") as kernel32, mock.patch.object(
-            claimer.ctypes.windll, "user32"
+        with mock.patch.object(ctypes.windll, "kernel32") as kernel32, mock.patch.object(
+            ctypes.windll, "user32"
         ) as user32:
             claimer.keep_display_awake()
 
@@ -1153,7 +1158,7 @@ class DisplayCleanupHelperTests(unittest.TestCase):
         self.assertEqual(user32.mouse_event.call_count, 2)
 
     def test_release_display_awake_clears_system_and_display_flags(self):
-        with mock.patch.object(claimer.ctypes.windll, "kernel32") as kernel32:
+        with mock.patch.object(ctypes.windll, "kernel32") as kernel32:
             claimer.release_display_awake()
 
         kernel32.SetThreadExecutionState.assert_called_once_with(claimer.ES_CONTINUOUS)
@@ -1252,7 +1257,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
             101: claimer.RobloxGeometry(101, 0, 0, 1920, 1080),
             202: claimer.RobloxGeometry(202, -1920, 0, 1920, 1080),
         }
-        with mock.patch.object(claimer.ctypes.windll, "user32", user32), mock.patch.object(
+        with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "_process_image_name", return_value="RobloxPlayerBeta.exe"
         ), mock.patch.object(claimer, "_client_geometry", side_effect=geometries.get):
             with self.assertRaisesRegex(RuntimeError, "Multiple usable Roblox windows"):
@@ -1274,11 +1279,11 @@ class FinalAuditRegressionTests(unittest.TestCase):
         )[-1]
         user32.SetWindowPos.return_value = True
         controls = mock.MagicMock()
-        with mock.patch.object(claimer.ctypes.windll, "user32", user32), mock.patch.object(
+        with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "_display_for_window", return_value=target
         ), mock.patch.object(claimer, "_client_geometry", return_value=exact), mock.patch.object(
-            claimer.time, "sleep"
-        ), mock.patch.object(claimer.time, "monotonic", return_value=0.0):
+            time, "sleep"
+        ), mock.patch.object(time, "monotonic", return_value=0.0):
             result = claimer._prepare_exact_fullscreen(
                 geometry, target, controls, mock.MagicMock()
             )
@@ -1308,7 +1313,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
             setattr(pointer._obj, "bottom", 1223),
             True,
         )[-1]
-        with mock.patch.object(claimer.ctypes.windll, "user32", user32), mock.patch.object(
+        with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "resolve_run_display", return_value=target
         ), mock.patch.object(claimer, "_display_for_window", return_value=target), mock.patch.object(
             claimer, "_monitor_info_for_window", return_value=monitor
@@ -1343,12 +1348,12 @@ class FinalAuditRegressionTests(unittest.TestCase):
         user32.GetWindowRect.side_effect = window_rect
         user32.SetWindowPos.return_value = True
         updated = claimer.RobloxGeometry(123, 312, 220, 1920, 1080)
-        with mock.patch.object(claimer.ctypes.windll, "user32", user32), mock.patch.object(
+        with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "resolve_run_display", return_value=target
         ), mock.patch.object(claimer, "_display_for_window", return_value=target), mock.patch.object(
             claimer, "_monitor_info_for_window", return_value=monitor
         ), mock.patch.object(claimer, "_client_geometry", return_value=updated), mock.patch.object(
-            claimer.time, "monotonic", return_value=0.0
+            time, "monotonic", return_value=0.0
         ):
             result, restore = claimer._prepare_roblox_window_unchecked(
                 geometry, mock.MagicMock(), mock.MagicMock(), "current"
@@ -1366,7 +1371,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.click = mock.MagicMock()
         runner.detector.matches.return_value = (False, 0.0)
 
-        with self.assertRaisesRegex(claimer.UnsafeGameState, "Neither main_menu nor slot_select"):
+        with self.assertRaisesRegex(errors.UnsafeGameState, "Neither main_menu nor slot_select"):
             runner.click_transition(960, 970, "slot_select", 1.0, "main_menu")
 
         runner.click.assert_not_called()
@@ -1382,7 +1387,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
             return (screen == "source" and name == "main_menu", 0.9)
 
         runner.detector.matches.side_effect = matches
-        with self.assertRaises(claimer.UnsafeGameState):
+        with self.assertRaises(errors.UnsafeGameState):
             runner.click_transition(960, 970, "slot_select", 1.0, "main_menu")
 
         runner.click.assert_called_once_with(960, 970, 1)
@@ -1397,8 +1402,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
         def sleep(seconds):
             clock[0] += seconds
 
-        with mock.patch.object(claimer.time, "monotonic", side_effect=lambda: clock[0]), mock.patch.object(
-            claimer.time, "sleep", side_effect=sleep
+        with mock.patch.object(time, "monotonic", side_effect=lambda: clock[0]), mock.patch.object(
+            time, "sleep", side_effect=sleep
         ):
             settled = runner.settled_daily_screen("f1")
 
@@ -1425,7 +1430,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         with mock.patch.object(
             claimer, "load_claim_state", return_value={"1": {"next_day": 8}}
         ), mock.patch.object(claimer, "update_claim_state"), mock.patch.object(
-            claimer.time, "sleep"
+            time, "sleep"
         ):
             result = runner.process_slot(1)
 
@@ -1444,7 +1449,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
                 runner.click_claim_button = mock.MagicMock()
                 with mock.patch.object(
                     claimer, "load_claim_state", return_value={"1": {"next_day": 8}}
-                ), self.assertRaises(claimer.SlotHeld):
+                ), self.assertRaises(errors.SlotHeld):
                     runner.process_slot(1)
                 runner.click_claim_button.assert_not_called()
                 runner.mark_pending_claim.assert_not_called()
@@ -1475,7 +1480,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.click_claim_button = mock.MagicMock()
         saved = {"1": {"next_day": 5, "pending_claim": {"day": 5}}}
         with mock.patch.object(claimer, "load_claim_state", return_value=saved), self.assertRaises(
-            claimer.SlotHeld
+            errors.SlotHeld
         ):
             runner.process_slot(1)
         runner.click_claim_button.assert_not_called()
@@ -1491,7 +1496,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         with mock.patch.object(
             claimer, "load_claim_state", return_value=pending
         ), mock.patch.object(claimer, "update_claim_state") as update_state:
-            with self.assertRaises(claimer.SlotHeld):
+            with self.assertRaises(errors.SlotHeld):
                 runner.process_slot(1)
 
         update_state.assert_not_called()

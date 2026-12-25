@@ -1,11 +1,12 @@
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import json
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine
+from xynclaim import bridge, engine, errors
 from xynclaim.settings import (
     SettingsError, default_settings, load_settings, save_settings,
     order_sequence_slots, plan_sequence_claims, recorded_day_today,
@@ -28,7 +29,7 @@ def panel_runner(day=6, **attrs):
     runner.detect_claim_day = mock.Mock(return_value=day)
     runner.click_claim_button = mock.Mock(return_value="receipt")
     runner.read_receipt_rewards = mock.Mock(return_value=(None, "receipt"))
-    runner.save_receipt_region = mock.Mock(return_value=engine.Path("receipt.png"))
+    runner.save_receipt_region = mock.Mock(return_value=Path("receipt.png"))
     runner.return_to_main_menu = mock.Mock()
     return runner
 
@@ -133,7 +134,7 @@ def test_live_mismatch_holds_without_claim_or_restore(monkeypatch, target_day, s
     runner = panel_runner(day=slot_day, claimed_days_today={1: (target_day, datetime.now(timezone.utc))})
     monkeypatch.setattr(engine, "load_claim_state", lambda: {})
     runner.detector.matches.return_value = (True, 1.0)  # Restore offered.
-    with pytest.raises(engine.SlotHeld, match=f"slot 2 is on Day {slot_day}, slot 1 on Day {target_day}"):
+    with pytest.raises(errors.SlotHeld, match=f"slot 2 is on Day {slot_day}, slot 1 on Day {target_day}"):
         runner.process_slot(2)
     runner.click_claim_button.assert_not_called()
     runner.mark_pending_claim.assert_not_called()
@@ -149,7 +150,7 @@ def test_unselected_target_today_previous_and_stale(monkeypatch, age, day, expec
     if expected_claim:
         assert runner.process_slot(2).day == 6
     else:
-        with pytest.raises(engine.SlotHeld):
+        with pytest.raises(errors.SlotHeld):
             runner.process_slot(2)
         runner.click_claim_button.assert_not_called()
 
@@ -166,7 +167,7 @@ def test_unknown_target_claims_and_explains_why(monkeypatch):
 def test_chain_waits_if_target_was_held(monkeypatch):
     runner = panel_runner(results=[engine.SlotResult(1, "held", 6, 0)])
     monkeypatch.setattr(engine, "load_claim_state", lambda: {})
-    with pytest.raises(engine.SlotHeld, match="target skipped today"):
+    with pytest.raises(errors.SlotHeld, match="target skipped today"):
         runner.process_slot(2)
     runner.click_claim_button.assert_not_called()
 
@@ -245,7 +246,7 @@ def test_chain_claims_live_days_in_order_even_when_saved_days_differ(monkeypatch
 
 def test_held_live_day_is_preserved_for_dependent_slots(run_environment):
     runner = run_environment(slots=[2, 3])
-    runner.process_slot = mock.Mock(side_effect=engine.SlotHeld("waiting to line up", 6))
+    runner.process_slot = mock.Mock(side_effect=errors.SlotHeld("waiting to line up", 6))
     report = runner.run()
     assert [(result.slot, result.status, result.day) for result in report.slots] == [(2, "held", 6), (3, "held", 6)]
 

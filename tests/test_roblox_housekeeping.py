@@ -1,10 +1,13 @@
 import json
+import subprocess
+import time
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from test_core import bare_runner
 
 def settings_with_level(level):
@@ -63,7 +66,7 @@ def test_automatic_graphics_is_left_alone(run_environment):
 
 def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_environment):
     runner = graphics_run(run_environment, 6)
-    runner.require_focus.side_effect = claimer.FocusLost("focus denied")
+    runner.require_focus.side_effect = errors.FocusLost("focus denied")
 
     report = runner.run()
 
@@ -95,7 +98,7 @@ def test_stuck_roblox_pids_skips_windowed_and_still_loading_processes(monkeypatc
         '"RobloxPlayerBeta.exe","202","Console","1","400,000 K"\n'
         '"RobloxPlayerBeta.exe","303","Console","1","300,000 K"\n'
     )
-    monkeypatch.setattr(claimer.subprocess, "run", mock.Mock(return_value=SimpleNamespace(stdout=tasklist)))
+    monkeypatch.setattr(subprocess, "run", mock.Mock(return_value=SimpleNamespace(stdout=tasklist)))
     monkeypatch.setattr(claimer, "_roblox_pids_with_visible_windows", lambda: {101})
     monkeypatch.setattr(claimer, "_process_age_seconds", {202: 90.0, 303: 4.0}.get)
 
@@ -113,7 +116,7 @@ def test_ghost_recovery_closes_only_stuck_processes(run_environment, monkeypatch
     monkeypatch.setattr(claimer, "stuck_roblox_pids", lambda: [202])
     monkeypatch.setattr(claimer, "launch_roblox_on_default_desktop", launch)
     kill = mock.Mock()
-    monkeypatch.setattr(claimer.subprocess, "run", kill)
+    monkeypatch.setattr(subprocess, "run", kill)
 
     assert runner.ensure_roblox_window() is False
 
@@ -182,8 +185,8 @@ def test_fresh_launch_never_presses_m():
     runner = _already_running_runner(None)
     runner.check_stopped = mock.Mock()
 
-    with mock.patch.object(claimer.time, "sleep"), mock.patch.object(
-        claimer.time, "monotonic", side_effect=[0.0, 30.0]
+    with mock.patch.object(time, "sleep"), mock.patch.object(
+        time, "monotonic", side_effect=[0.0, 30.0]
     ):
         runner.finish_launch(already_running=False)
 

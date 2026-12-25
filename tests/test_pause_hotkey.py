@@ -1,9 +1,12 @@
+import ctypes
 import threading
+import time
 from unittest import mock
 
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from xynclaim.bridge import XynClaimAPI
 
 ROBLOX = 100
@@ -37,9 +40,9 @@ def focus_runner(foreground, armed=True, stop_event=None):
 
 
 def run_guard(runner, user32, clock, focus_result=True):
-    with mock.patch.object(claimer.ctypes, "windll") as windll, mock.patch.object(
-        claimer.time, "monotonic", clock.monotonic
-    ), mock.patch.object(claimer.time, "sleep", clock.sleep), mock.patch.object(
+    with mock.patch.object(ctypes, "windll") as windll, mock.patch.object(
+        time, "monotonic", clock.monotonic
+    ), mock.patch.object(time, "sleep", clock.sleep), mock.patch.object(
         claimer, "focus_roblox", return_value=focus_result
     ) as focus:
         windll.user32 = user32
@@ -52,7 +55,7 @@ def test_tabbing_out_stops_the_run_and_never_steals_focus():
     clock = FakeClock()
     runner, user32 = focus_runner(lambda: OTHER_APP)
 
-    with pytest.raises(claimer.FocusLost, match="switched away from Roblox"):
+    with pytest.raises(errors.FocusLost, match="switched away from Roblox"):
         run_guard(runner, user32, clock)
     runner.focus_calls.assert_not_called()
     assert clock.now == 1000.0
@@ -64,7 +67,7 @@ def test_stop_request_wins_over_a_tab_out():
     stop_event.set()
     runner, user32 = focus_runner(lambda: OTHER_APP, stop_event=stop_event)
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         run_guard(runner, user32, clock)
 
 
@@ -134,10 +137,10 @@ def click_input(make_guard):
     direct.geometry = claimer.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     direct._aim = mock.MagicMock()
     direct._send_mouse_events = mock.MagicMock()
-    with mock.patch.object(claimer.ctypes, "windll"), mock.patch.object(
+    with mock.patch.object(ctypes, "windll"), mock.patch.object(
         claimer, "focus_roblox", return_value=True
     ), mock.patch.object(claimer, "_client_geometry", return_value=direct.geometry), mock.patch.object(
-        claimer.time, "sleep"
+        time, "sleep"
     ):
         direct.click(500, 400, make_guard(direct))
     return direct

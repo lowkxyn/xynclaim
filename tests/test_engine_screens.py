@@ -1,9 +1,15 @@
-from unittest import mock
+import ctypes
 from types import SimpleNamespace
+from unittest import mock
+
+import cv2
+
+import numpy as np
 
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from test_core import bare_runner
 
 
@@ -15,10 +21,10 @@ def test_diagnostic_redacts_the_new_private_code_field_without_mutating_the_capt
     runner = bare_runner(geometry=geometry)
     runner.require_focus = mock.Mock()
     monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=geometry))
-    screen = claimer.np.full((1080, 1920, 3), 173, dtype=claimer.np.uint8)
+    screen = np.full((1080, 1920, 3), 173, dtype=np.uint8)
 
     path = runner.save_diagnostic(screen, "join_rejected")
-    redacted = claimer.cv2.imread(str(path))
+    redacted = cv2.imread(str(path))
 
     assert redacted is not None
     x, y = claimer.PRIVATE_CODE_FIELD
@@ -67,9 +73,9 @@ def test_slow_destination_list_after_the_last_slot_click_is_waited_for_without_c
     runner.open_slot_select = mock.Mock()
     runner.click_transition = mock.Mock(side_effect=[TimeoutError("blank while loading"), None])
     runner.wait_for = mock.Mock(return_value=("destinations", 0.9))
-    runner.click = mock.Mock(side_effect=claimer.RunStopped("stop after destination"))
+    runner.click = mock.Mock(side_effect=errors.RunStopped("stop after destination"))
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         runner.open_private_slot(9)
 
     runner.wait_for.assert_called_once_with("server_menu", claimer.TRANSITION_GRACE_SECONDS)
@@ -80,7 +86,7 @@ def test_slow_destination_list_after_the_last_slot_click_is_waited_for_without_c
 
 @pytest.mark.parametrize(
     ("on_slot_select", "expected"),
-    [(True, claimer.SlotUnavailable), (False, claimer.UnsafeGameState)],
+    [(True, errors.SlotUnavailable), (False, errors.UnsafeGameState)],
 )
 def test_slot_pick_still_fails_when_the_destination_list_never_loads(on_slot_select, expected):
     runner = bare_runner()
@@ -150,7 +156,7 @@ def test_first_click_is_still_refused_when_the_source_never_appears():
     runner.wait_for_either = mock.Mock(return_value=(None, None, 0.0))
     runner.click = mock.Mock()
 
-    with pytest.raises(claimer.UnsafeGameState, match="before click 1"):
+    with pytest.raises(errors.UnsafeGameState, match="before click 1"):
         runner.click_transition(715, 330, "server_menu", 0.8, "slot_select")
 
     runner.click.assert_not_called()
@@ -162,7 +168,7 @@ def test_daily_settling_rejects_a_vanished_panel(fake_clock):
     runner.screenshot = mock.Mock(return_value="blank")
     runner.detector.matches.side_effect = lambda frame, _anchor: (frame == "daily", 0.9)
 
-    with pytest.raises(claimer.UnsafeGameState, match="disappeared"):
+    with pytest.raises(errors.UnsafeGameState, match="disappeared"):
         runner.settled_daily_screen("daily")
 
 
@@ -198,7 +204,7 @@ def test_settled_daily_screen_skips_unreadable_fade_in_frames(fake_clock):
     runner = bare_runner()
     runner.detector.matches.return_value = (True, 0.9)
     runner.detect_claim_day = mock.Mock(side_effect=[
-        claimer.UnsafeGameState("fading"), claimer.UnsafeGameState("fading"), 2, 2, 2, 2,
+        errors.UnsafeGameState("fading"), errors.UnsafeGameState("fading"), 2, 2, 2, 2,
     ])
     runner.screenshot = mock.Mock(side_effect=["fade2", "readable1", "readable2", "readable3", "settled"])
     runner.click = mock.Mock()
@@ -215,7 +221,7 @@ def test_settled_daily_screen_skips_unreadable_fade_in_frames(fake_clock):
 def test_daily_settling_times_out_when_every_frame_is_unreadable(fake_clock):
     runner = bare_runner()
     runner.detector.matches.return_value = (True, 0.9)
-    runner.detect_claim_day = mock.Mock(side_effect=claimer.UnsafeGameState("unreadable"))
+    runner.detect_claim_day = mock.Mock(side_effect=errors.UnsafeGameState("unreadable"))
     runner.screenshot = mock.Mock(return_value="fade")
     runner.click = mock.Mock()
 
@@ -270,7 +276,7 @@ def test_originally_windowed_client_exits_fullscreen_before_restoring_bounds(run
     monkeypatch.setattr(claimer, "_client_geometry", lambda _hwnd: current[0])
     controls = mock.Mock()
     controls.tap.side_effect = lambda *_args: current.__setitem__(0, windowed)
-    user32 = claimer.ctypes.windll.user32
+    user32 = ctypes.windll.user32
     user32.SetWindowPos.return_value = True
 
     def bounds(_hwnd, pointer):
@@ -298,7 +304,7 @@ def test_already_restored_fullscreen_client_needs_no_toggle(run_environment, mon
     )
 
     controls.tap.assert_not_called()
-    claimer.ctypes.windll.user32.SetWindowPos.assert_not_called()
+    ctypes.windll.user32.SetWindowPos.assert_not_called()
 
 
 def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, monkeypatch, fake_clock):
@@ -323,7 +329,7 @@ def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, 
 
     monkeypatch.setattr(claimer, "_monitor_info_for_window", monitor_info)
     monkeypatch.setattr(claimer, "_client_geometry", lambda _hwnd: current[0])
-    claimer.ctypes.windll.user32.SetWindowPos.side_effect = set_bounds
+    ctypes.windll.user32.SetWindowPos.side_effect = set_bounds
     controls.tap.side_effect = toggle
 
     claimer.restore_roblox_window(
@@ -340,10 +346,10 @@ def test_cancelled_window_setup_uses_a_focus_only_rollback_guard(run_environment
     monkeypatch.setattr(claimer, "_window_restore_snapshot", mock.Mock(return_value=restore))
     rollback = mock.Mock()
     monkeypatch.setattr(claimer, "restore_roblox_window", rollback)
-    normal_guard = mock.Mock(side_effect=claimer.RunStopped())
+    normal_guard = mock.Mock(side_effect=errors.RunStopped())
     cleanup_guard = mock.Mock()
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         REAL_WINDOW_PREPARE(runner.geometry, runner.input, normal_guard, rollback_guard=cleanup_guard)
 
     rollback.assert_called_once_with(restore, runner.geometry, runner.input, cleanup_guard)

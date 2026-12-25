@@ -1,10 +1,12 @@
 from pathlib import Path
 
+import cv2
+
 from xynclaim import engine as claimer
 
 
 def fixture(name):
-    frame = claimer.cv2.imread(
+    frame = cv2.imread(
         str(Path(__file__).parent / "fixtures" / name)
     )
     assert frame is not None
@@ -34,6 +36,6 @@ def test_daily_panel_is_not_mistaken_for_an_open_menu():
 
 
 def test_unobscured_reference_still_matches():
-    frame = claimer.cv2.imread(str(claimer.REFERENCE_DIR / "travel_menu.png"))
+    frame = cv2.imread(str(claimer.REFERENCE_DIR / "travel_menu.png"))
     assert frame is not None
     assert claimer.VisualDetector().matches(frame, "travel_menu")[0]

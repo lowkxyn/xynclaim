@@ -1,10 +1,12 @@
 import json
+import os
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from test_core import bare_runner
 from xynclaim.history import read_history
 
@@ -26,7 +28,7 @@ def test_no_panel_is_not_evidence_of_pending_claim_acceptance(engine_files):
     runner.wait_for_daily_or_world.return_value = ("world", "world")
     runner.wait_for_daily_grace = mock.Mock(return_value=(False, None))
 
-    with pytest.raises(claimer.SlotHeld, match="pending"):
+    with pytest.raises(errors.SlotHeld, match="pending"):
         runner.process_slot(1)
 
     assert claimer.pending_claim_day(claimer.load_claim_state()["1"]) == 5
@@ -40,7 +42,7 @@ def test_broken_day_one_is_not_evidence_of_pending_day_fourteen_acceptance(engin
     runner.min_claim_day = 2
     runner.detector.matches.side_effect = lambda _frame, name: (name == "restore_streak", 0.9)
 
-    with pytest.raises(claimer.SlotHeld, match="pending"):
+    with pytest.raises(errors.SlotHeld, match="pending"):
         runner.process_slot(1)
 
     saved = claimer.load_claim_state()["1"]
@@ -116,7 +118,7 @@ def test_invalid_pending_records_cannot_authorize_claims(engine_files, pending, 
     claimer.CLAIM_STATE_PATH.write_text(json.dumps({"1": {"pending_claim": pending}}), encoding="utf-8")
     runner = pending_runner(visible_day)
 
-    with pytest.raises(claimer.SlotHeld):
+    with pytest.raises(errors.SlotHeld):
         runner.process_slot(1)
 
     runner.click_claim_button.assert_not_called()
@@ -126,7 +128,7 @@ def test_maximum_day_hold_preserves_public_fallback_route(monkeypatch):
     runner = pending_runner(5)
     runner.allow_public_fallback = True
     runner.max_claim_day = 1
-    runner.open_private_slot.side_effect = claimer.JoinCodeRejected()
+    runner.open_private_slot.side_effect = errors.JoinCodeRejected()
     runner.open_public_fallback = mock.Mock()
     monkeypatch.setattr(claimer, "load_claim_state", mock.Mock(return_value={}))
 
@@ -192,7 +194,7 @@ def test_failed_atomic_checkpoint_replace_keeps_the_previous_complete_record(eng
     claimer.save_partial_report(report)
     before = claimer.partial_report_path(report).read_bytes()
     report.slots.append(claimer.SlotResult(2, "claimed_unverified", 5, 1))
-    monkeypatch.setattr(claimer.os, "replace", mock.Mock(side_effect=OSError("replace denied")))
+    monkeypatch.setattr(os, "replace", mock.Mock(side_effect=OSError("replace denied")))
 
     with pytest.raises(OSError, match="replace denied"):
         claimer.save_partial_report(report)

@@ -4,6 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from test_core import bare_runner
 
 
@@ -27,11 +28,11 @@ def accepted_claim_runner(make_runner, monkeypatch):
 def test_accepted_claim_survives_receipt_and_state_failures(run_environment, monkeypatch, fake_clock, failure):
     runner = accepted_claim_runner(run_environment, monkeypatch)
     if failure == "stop":
-        runner.read_receipt_rewards.side_effect = claimer.RunStopped()
-        runner.screenshot.side_effect = claimer.RunStopped()
+        runner.read_receipt_rewards.side_effect = errors.RunStopped()
+        runner.screenshot.side_effect = errors.RunStopped()
     elif failure == "focus":
-        runner.read_receipt_rewards.side_effect = claimer.FocusLost("focus denied")
-        runner.screenshot.side_effect = claimer.FocusLost("focus denied")
+        runner.read_receipt_rewards.side_effect = errors.FocusLost("focus denied")
+        runner.screenshot.side_effect = errors.FocusLost("focus denied")
     elif failure == "image":
         runner.save_receipt_region.side_effect = OSError("disk full")
     elif failure == "state":
@@ -67,8 +68,8 @@ def test_accepted_claim_survives_receipt_and_state_failures(run_environment, mon
 
 def test_held_navigation_failure_stops_later_slots(run_environment):
     runner = run_environment()
-    runner.process_slot.side_effect = claimer.SlotHeld("pending intent")
-    runner.return_to_main_menu.side_effect = claimer.FocusLost("focus denied")
+    runner.process_slot.side_effect = errors.SlotHeld("pending intent")
+    runner.return_to_main_menu.side_effect = errors.FocusLost("focus denied")
 
     report = runner.run()
 
@@ -85,7 +86,7 @@ def test_claim_day_is_rechecked_on_the_actual_preclick_frame(run_environment, mo
     runner.click = mock.Mock()
     runner.wait_until_gone = mock.Mock()
 
-    with pytest.raises(claimer.UnsafeGameState, match="changed"):
+    with pytest.raises(errors.UnsafeGameState, match="changed"):
         runner.process_slot(1)
 
     runner.click.assert_not_called()
@@ -112,7 +113,7 @@ def test_confirm_claim_day_refuses_a_different_or_unreadable_day(button_day, str
     runner.read_claim_button = mock.Mock(return_value=button_day)
     runner.read_streak = mock.Mock(return_value=streak)
 
-    with pytest.raises(claimer.UnsafeGameState, match=message):
+    with pytest.raises(errors.UnsafeGameState, match=message):
         runner.confirm_claim_day("frame", 3)
 
 

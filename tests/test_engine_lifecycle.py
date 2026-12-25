@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import threading
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 
 
 REAL_GEOMETRY_WAIT = claimer.wait_for_stable_geometry
@@ -80,10 +82,10 @@ def test_visible_focus_denial_never_enters_ghost_recovery(run_environment, monke
     runner.roblox_running = mock.Mock(return_value=True)
     kill = mock.Mock()
     launch = mock.Mock()
-    monkeypatch.setattr(claimer.subprocess, "run", kill)
+    monkeypatch.setattr(subprocess, "run", kill)
     monkeypatch.setattr(claimer, "launch_roblox_on_default_desktop", launch)
 
-    with pytest.raises((claimer.FocusLost, RuntimeError)):
+    with pytest.raises((errors.FocusLost, RuntimeError)):
         runner.ensure_roblox_window()
 
     kill.assert_not_called()
@@ -99,10 +101,10 @@ def test_stopped_attachment_sends_no_recovery_actions(run_environment, monkeypat
     monkeypatch.setattr(claimer, "focus_roblox", mock.Mock(return_value=False))
     kill = mock.Mock()
     launch = mock.Mock()
-    monkeypatch.setattr(claimer.subprocess, "run", kill)
+    monkeypatch.setattr(subprocess, "run", kill)
     monkeypatch.setattr(claimer, "launch_roblox_on_default_desktop", launch)
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         runner.ensure_roblox_window()
 
     kill.assert_not_called()
@@ -115,7 +117,7 @@ def test_stopped_geometry_poll_exits_before_window_changes(run_environment, monk
     geometry_reader = mock.Mock(return_value=runner.geometry)
     monkeypatch.setattr(claimer, "_client_geometry", geometry_reader)
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         REAL_GEOMETRY_WAIT(runner.geometry.hwnd, cancel_check=runner.check_stopped)
 
     geometry_reader.assert_not_called()

@@ -1,4 +1,6 @@
+import ctypes
 import threading
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -11,8 +13,8 @@ from test_core import bare_runner
 @pytest.fixture
 def fake_clock(monkeypatch):
     clock = [0.0]
-    monkeypatch.setattr(claimer.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(claimer.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     return clock
 
 
@@ -31,7 +33,7 @@ def engine_files(tmp_path, monkeypatch):
 def run_environment(monkeypatch, engine_files):
     geometry = claimer.RobloxGeometry(100, 0, 0, 1920, 1080)
     winapi = SimpleNamespace(user32=mock.Mock(), kernel32=mock.Mock())
-    monkeypatch.setattr(claimer.ctypes, "windll", winapi)
+    monkeypatch.setattr(ctypes, "windll", winapi)
     monkeypatch.setattr(claimer, "ensure_default_desktop", mock.Mock())
     monkeypatch.setattr(claimer, "keep_display_awake", mock.Mock())
     monkeypatch.setattr(claimer, "release_display_awake", mock.Mock())

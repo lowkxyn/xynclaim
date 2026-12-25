@@ -1,8 +1,8 @@
+"""One run, start to finish: open Roblox, take each slot in turn, put everything back."""
 from __future__ import annotations
 
 import argparse
 import ctypes
-from ctypes import wintypes
 import json
 import msvcrt
 import os
@@ -13,8 +13,9 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass
 from contextlib import contextmanager
+from ctypes import wintypes
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -25,6 +26,14 @@ import numpy as np
 import pydirectinput
 
 from xynclaim import APP_VERSION, ocr
+from xynclaim.errors import (
+    FocusLost,
+    JoinCodeRejected,
+    RunStopped,
+    SlotHeld,
+    SlotUnavailable,
+    UnsafeGameState,
+)
 
 
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -192,36 +201,6 @@ ANCHORS = {
         "world.png", (158, 125, 330, 205), (130, 95, 360, 235), 0.55
     ),
 }
-
-
-class RunStopped(Exception):
-    pass
-
-
-class FocusLost(Exception):
-    """Roblox stopped being the foreground window mid-run. Every click and key
-    this tool sends goes to whatever is focused, so the run has to stop rather
-    than type into whatever stole focus."""
-
-
-class JoinCodeRejected(RuntimeError):
-    """DBOG kept the private-network panel open after a join request."""
-
-
-class SlotUnavailable(RuntimeError):
-    """A selected slot is outside the user's configured slot count."""
-
-
-class SlotHeld(RuntimeError):
-    """A slot was intentionally left unclaimed by its slot rule."""
-
-    def __init__(self, message: str, day: int | None = None) -> None:
-        super().__init__(message)
-        self.day = day
-
-
-class UnsafeGameState(RuntimeError):
-    """The current screen wasn't a recognized safe source or destination."""
 
 
 def normalize_server_code(value: str) -> str:

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from xynclaim import summary
 from xynclaim import ocr as reward_reader
 from test_core import bare_runner
@@ -306,6 +307,6 @@ def test_click_transition_still_refuses_input_when_the_target_never_appears():
     runner.wait_for = mock.MagicMock(side_effect=TimeoutError("nothing"))
     runner.wait_for_either = mock.MagicMock(return_value=(None, None, 0.0))
     runner.log = mock.MagicMock()
-    with pytest.raises(claimer.UnsafeGameState):
+    with pytest.raises(errors.UnsafeGameState):
         runner.click_transition(715, 330, "server_menu", 0.8, "slot_select")
     runner.click.assert_called_once()

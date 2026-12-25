@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine
+from xynclaim import bridge, engine, errors
 from xynclaim.engine import save_report as save_run_report
 from xynclaim.settings import SettingsError, default_settings, load_settings, save_settings, plan_sequence_claims, validate_sequence
 from test_align_slots import panel_runner
@@ -34,7 +34,7 @@ def test_sync_day_one_holds_until_other_sync_slots_are_seen(monkeypatch, restore
     runner.slot_mismatch_policies[5] = "sync"
     runner.detector.matches.return_value = (restore, 1.0)
     monkeypatch.setattr(engine, "load_claim_state", lambda: {})
-    with pytest.raises(engine.SlotHeld, match="waiting for slots 3, 5") as held:
+    with pytest.raises(errors.SlotHeld, match="waiting for slots 3, 5") as held:
         runner.process_slot(2)
     assert held.value.day == 1
     assert runner.sync_day_one_seen == {2}
@@ -98,7 +98,7 @@ def test_no_second_pass_without_every_sync_slot_ready(run_environment, monkeypat
     def visit(slot):
         if slot == 3:
             if outcome == "missing":
-                raise engine.SlotUnavailable("not available")
+                raise errors.SlotUnavailable("not available")
             if outcome == "failed":
                 # Even a failure after a live observation must block the second pass.
                 runner.sync_day_one_seen.add(3)
@@ -125,10 +125,10 @@ def test_second_pass_respects_stop_and_focus_loss(run_environment, monkeypatch, 
         visits.append(slot)
         if len(visits) == 4:
             if stop == "cancel":
-                raise engine.RunStopped()
+                raise errors.RunStopped()
             if stop == "keyboard":
                 raise KeyboardInterrupt()
-            raise engine.FocusLost("focus lost")
+            raise errors.FocusLost("focus lost")
         return process(slot)
     runner.process_slot = mock.Mock(side_effect=visit)
     report = runner.run()
@@ -182,7 +182,7 @@ def test_mixed_run_only_revisits_sync_holds(run_environment, monkeypatch):
     assert runner.sync_day_one_seen == {1, 5}
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("unsafe state"), engine.JoinCodeRejected("rejected")])
+@pytest.mark.parametrize("failure", [RuntimeError("unsafe state"), errors.JoinCodeRejected("rejected")])
 def test_failure_in_second_pass_replaces_pending_holds(run_environment, monkeypatch, failure):
     runner = run_with_panels(run_environment, monkeypatch, {2: 1, 3: 1, 4: 1})
     process = runner.process_slot
@@ -196,11 +196,11 @@ def test_failure_in_second_pass_replaces_pending_holds(run_environment, monkeypa
     report = runner.run()
     assert visits == [2, 3, 4, 2]
     assert [result.status for result in report.slots] == [
-        "server_code_invalid" if isinstance(failure, engine.JoinCodeRejected) else "failed",
+        "server_code_invalid" if isinstance(failure, errors.JoinCodeRejected) else "failed",
         "not_attempted", "claimed_unverified",
     ]
     assert report.slots[1].detail == (
-        "The selected server access was rejected" if isinstance(failure, engine.JoinCodeRejected)
+        "The selected server access was rejected" if isinstance(failure, errors.JoinCodeRejected)
         else "Run failed before the Day 1 revisit"
     )
     assert len({result.slot for result in report.slots}) == 3
@@ -259,7 +259,7 @@ def test_bridge_invalid_mode_uses_day_one_label(tmp_path):
     assert "sync" not in str(error.value)
 
 
-@pytest.mark.parametrize("error", [engine.RunStopped, KeyboardInterrupt])
+@pytest.mark.parametrize("error", [errors.RunStopped, KeyboardInterrupt])
 def test_stop_after_recorded_revisit_preserves_claim(run_environment, monkeypatch, error):
     runner = run_with_panels(run_environment, monkeypatch, {2: 1, 3: 1, 4: 1})
     def save_partial(report):

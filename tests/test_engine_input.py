@@ -4,6 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 from test_core import bare_runner
 
 
@@ -13,7 +14,7 @@ def test_stopped_normal_input_is_never_dispatched(method, args):
     runner.stop_event.set()
     runner.require_focus = mock.Mock()
 
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         getattr(runner, method)(*args)
 
     getattr(runner.input, method).assert_not_called()
@@ -37,10 +38,10 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
     def click(_x, _y, _guard, _clicks, before_button_send=None):
         if ambiguous and before_button_send is not None:
             before_button_send()
-        raise claimer.FocusLost("input interrupted")
+        raise errors.FocusLost("input interrupted")
 
     runner.input.click.side_effect = click
-    with pytest.raises(claimer.FocusLost):
+    with pytest.raises(errors.FocusLost):
         runner.process_slot(1)
 
     saved = claimer.load_claim_state()["1"]
@@ -73,7 +74,7 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
         return count
 
     controls.user32.SendInput.side_effect = send
-    with pytest.raises(claimer.RunStopped):
+    with pytest.raises(errors.RunStopped):
         runner.click(*claimer.CLAIM_BUTTON)
 
     assert not any(flag & controls.MOUSEEVENTF_LEFTDOWN for flag in flags)
@@ -155,7 +156,7 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
     runner.click = mock.Mock(side_effect=lambda *_args, **kwargs: kwargs["before_button_send"]())
-    with pytest.raises(claimer.UnsafeGameState, match="never advanced"):
+    with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.process_slot(1)
 
     assert runner.click.call_count == 1
@@ -179,7 +180,7 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
 
     runner.click = mock.Mock(side_effect=send_claim)
 
-    with pytest.raises(claimer.UnsafeGameState, match="never advanced"):
+    with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.click_claim_button(1, 5)
 
     runner.click.assert_called_once_with(*claimer.CLAIM_BUTTON, before_button_send=mock.ANY)
@@ -202,7 +203,7 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
 
     runner.click = mock.Mock(side_effect=send)
 
-    with pytest.raises(claimer.UnsafeGameState, match="never advanced"):
+    with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.click_claim_button(1, 5)
 
     assert runner.click.call_args_list == [

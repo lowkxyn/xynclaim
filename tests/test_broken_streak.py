@@ -1,13 +1,16 @@
 from pathlib import Path
 from unittest import mock
 
+import cv2
+
 import pytest
 
 from xynclaim import engine as claimer
+from xynclaim import errors
 
 
 def captured_panel(name='daily_panel_2026_claim_day1.png'):
-    frame = claimer.cv2.imread(str(Path(__file__).parent / 'fixtures' / name))
+    frame = cv2.imread(str(Path(__file__).parent / 'fixtures' / name))
     assert frame is not None
     return frame
 
@@ -41,7 +44,7 @@ def test_unreadable_panel_refuses_to_guess_a_day():
     frame = captured_panel()
     for top, bottom, left, right in (claimer.CLAIM_BUTTON_TEXT_REGION, claimer.STREAK_TEXT_REGION):
         frame[top:bottom, left:right] = 0
-    with pytest.raises(claimer.UnsafeGameState, match="Couldn't read"):
+    with pytest.raises(errors.UnsafeGameState, match="Couldn't read"):
         claimer.DBOGRunner.detect_claim_day(frame)
 
 
