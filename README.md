@@ -14,7 +14,7 @@ The interface is a small local app hosted by Microsoft Edge WebView2, with a com
 
 ## Requirements
 
-Windows 10 or 11 (64-bit), a display that fits a 1920 × 1080 Roblox window, and Microsoft Edge WebView2 (already on most PCs). To build from source, see [INSTALL.md](INSTALL.md).
+Windows 10 or 11 (64-bit), a display that fits a 1920 × 1080 Roblox window (1920 × 1080, 1920 × 1200, 2560 × 1440 or larger; 2560 × 1080 is too low), and Microsoft Edge WebView2 (already on most PCs). To build from source, see [INSTALL.md](INSTALL.md).
 
 ## Install and start
 

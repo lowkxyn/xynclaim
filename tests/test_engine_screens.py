@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, game_screen, menus, roblox_window, window_size
+from xynclaim import bridge, errors, game_screen, menus, roblox_window, window_size
 from test_core import bare_runner
 
 
@@ -368,3 +368,439 @@ def test_ctrl_c_during_window_setup_still_rolls_back(run_environment, monkeypatc
         REAL_WINDOW_PREPARE(runner.geometry, runner.input, mock.Mock(), rollback_guard=cleanup_guard)
 
     rollback.assert_called_once_with(restore, runner.geometry, runner.input, cleanup_guard)
+
+
+def _display(
+    device: str,
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+    *,
+    taskbar: int = 48,
+    taskbar_edge: str = "bottom",
+    primary: bool = True,
+) -> window_size.DisplayInfo:
+    work_left, work_top, work_width, work_height = left, top, width, height
+    if taskbar_edge == "bottom":
+        work_height -= taskbar
+    elif taskbar_edge == "top":
+        work_top += taskbar
+        work_height -= taskbar
+    elif taskbar_edge == "left":
+        work_left += taskbar
+        work_width -= taskbar
+    elif taskbar_edge == "right":
+        work_width -= taskbar
+    return window_size.DisplayInfo(
+        device, left, top, width, height, work_left, work_top, work_width, work_height, primary
+    )
+
+
+def _install_fake_desktop(
+    monkeypatch,
+    displays: list[window_size.DisplayInfo],
+    initial_rect: tuple[int, int, int, int],
+    *,
+    frames: tuple[int, int] | dict[str, tuple[int, int]] = (16, 39),
+    fullscreen: bool = False,
+    on_move=None,
+):
+    state = {"rect": initial_rect, "fullscreen": fullscreen}
+
+    def monitor_from_window(_hwnd, _flags):
+        wx, wy, ww, wh = state["rect"]
+        best_index, best_area = 0, -1
+        for index, display in enumerate(displays):
+            overlap_x = max(0, min(wx + ww, display.left + display.width) - max(wx, display.left))
+            overlap_y = max(0, min(wy + wh, display.top + display.height) - max(wy, display.top))
+            area = overlap_x * overlap_y
+            if area > best_area:
+                best_index, best_area = index, area
+        return best_index + 1
+
+    def get_monitor_info(monitor, pointer):
+        display = displays[monitor - 1]
+        info = pointer._obj
+        info.rcMonitor.left = display.left
+        info.rcMonitor.top = display.top
+        info.rcMonitor.right = display.left + display.width
+        info.rcMonitor.bottom = display.top + display.height
+        info.rcWork.left = display.work_left
+        info.rcWork.top = display.work_top
+        info.rcWork.right = display.work_left + display.work_width
+        info.rcWork.bottom = display.work_top + display.work_height
+        info.dwFlags = 1 if display.is_primary else 0
+        info.szDevice = display.device
+        return 1
+
+    def enum_display_monitors(_dc, _clip, callback, data):
+        for index in range(len(displays)):
+            callback(index + 1, 0, None, data)
+        return 1
+
+    def client_rect():
+        left, top, width, height = state["rect"]
+        if state["fullscreen"]:
+            return left, top, width, height
+        display = displays[monitor_from_window(100, 2) - 1]
+        frame_w, frame_h = frames[display.device] if isinstance(frames, dict) else frames
+        return left + frame_w // 2, top + frame_h - frame_w // 2, width - frame_w, height - frame_h
+
+    def get_window_rect(_hwnd, pointer):
+        left, top, width, height = state["rect"]
+        rect = pointer._obj
+        rect.left, rect.top, rect.right, rect.bottom = left, top, left + width, top + height
+        return 1
+
+    def get_client_rect(_hwnd, pointer):
+        _left, _top, width, height = client_rect()
+        rect = pointer._obj
+        rect.left, rect.top, rect.right, rect.bottom = 0, 0, width, height
+        return 1
+
+    def client_to_screen(_hwnd, pointer):
+        left, top, _width, _height = client_rect()
+        point = pointer._obj
+        point.x += left
+        point.y += top
+        return 1
+
+    def set_window_pos(_hwnd, _after, x, y, width, height, _flags):
+        if on_move is not None:
+            on_move(state, (x, y, width, height))
+        else:
+            state["rect"] = (x, y, width, height)
+        return 1
+
+    user32 = mock.Mock()
+    user32.MonitorFromWindow.side_effect = monitor_from_window
+    user32.GetMonitorInfoW.side_effect = get_monitor_info
+    user32.EnumDisplayMonitors.side_effect = enum_display_monitors
+    user32.GetWindowRect.side_effect = get_window_rect
+    user32.GetClientRect.side_effect = get_client_rect
+    user32.ClientToScreen.side_effect = client_to_screen
+    user32.SetWindowPos.side_effect = set_window_pos
+    user32.IsIconic.return_value = 0
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32, kernel32=mock.Mock()))
+    monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=True))
+    return user32, state
+
+
+def _display_setup_check(tmp_path, monkeypatch, displays):
+    monkeypatch.setattr(window_size, "list_displays", lambda: displays)
+    checks = bridge.XynClaimAPI(tmp_path / "settings.json").setup_checks()
+    return next(check for check in checks if check["id"] == "display")
+
+
+NO_DISPLAY_DETAIL = (
+    "No display has room for a 1920x1080 game window with its title bar. "
+    "Use 1920x1080, 1920x1200 or anything larger"
+)
+
+
+def test_1920x1200_with_48px_taskbar_places_client_at_display_left_edge(
+    tmp_path, monkeypatch, fake_clock
+):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48)
+    assert window_size.display_fits_game(display)
+    assert _display_setup_check(tmp_path, monkeypatch, [display])["state"] == "ok"
+
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "current"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, -8, 16, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 0, 47, 1920, 1080)
+    assert updated.left == display.left
+    assert restore == window_size.WindowRestore(False, (100, 80, 1296, 759))
+
+
+def test_1920x1200_second_screen_at_x_2560_places_client_at_display_left_edge(
+    monkeypatch, fake_clock
+):
+    primary = _display("DISPLAY1", 0, 0, 2560, 1440, taskbar=48, primary=True)
+    secondary = _display("DISPLAY2", 2560, 0, 1920, 1200, taskbar=48, primary=False)
+    user32, _state = _install_fake_desktop(
+        monkeypatch, [primary, secondary], (100, 80, 1296, 759)
+    )
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "secondary"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, 2552, 16, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 2560, 47, 1920, 1080)
+    assert window_size.display_for_window(100) == secondary
+    assert restore == window_size.WindowRestore(False, (100, 80, 1296, 759))
+
+
+def test_1920x1200_second_screen_at_negative_x_works(monkeypatch, fake_clock):
+    primary = _display("DISPLAY1", 0, 0, 2560, 1440, taskbar=48, primary=True)
+    secondary = _display("DISPLAY2", -1920, 120, 1920, 1200, taskbar=48, primary=False)
+    user32, _state = _install_fake_desktop(
+        monkeypatch, [primary, secondary], (100, 80, 1296, 759)
+    )
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "secondary"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, -1928, 136, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, -1920, 167, 1920, 1080)
+
+
+def test_1920x1200_with_top_taskbar_places_window_below_taskbar(monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48, taskbar_edge="top")
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "current"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, -8, 64, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 0, 95, 1920, 1080)
+
+
+def test_2560x1440_is_placed_exactly_as_before(monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 2560, 1440, taskbar=48)
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "current"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, 312, 136, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 320, 167, 1920, 1080)
+
+
+@pytest.mark.parametrize("taskbar", [48, 0])
+def test_2560x1080_is_refused_and_setup_checks_reports_bad(
+    taskbar, tmp_path, monkeypatch, fake_clock
+):
+    display = _display("DISPLAY1", 0, 0, 2560, 1080, taskbar=taskbar)
+    assert not window_size.display_fits_game(display)
+    check = _display_setup_check(tmp_path, monkeypatch, [display])
+    assert check["state"] == "bad"
+    assert check["detail"] == NO_DISPLAY_DETAIL
+
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    with pytest.raises(RuntimeError, match="title bar"):
+        window_size._prepare_roblox_window_unchecked(geometry, mock.Mock(), mock.Mock(), "current")
+
+    user32.SetWindowPos.assert_not_called()
+
+
+def test_1920x1080_setup_checks_ok_and_keeps_exact_fullscreen_path(
+    tmp_path, monkeypatch, fake_clock
+):
+    display = _display("DISPLAY1", 0, 0, 1920, 1080, taskbar=48)
+    assert window_size.display_fits_game(display)
+    assert _display_setup_check(tmp_path, monkeypatch, [display])["state"] == "ok"
+
+    _user32, state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    controls = mock.Mock()
+
+    def enter_fullscreen(key, _guard):
+        assert key == "f11"
+        state["fullscreen"] = True
+        state["rect"] = (0, 0, 1920, 1080)
+
+    controls.tap.side_effect = enter_fullscreen
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, controls, mock.Mock(), "current"
+    )
+
+    assert updated == roblox_window.RobloxGeometry(100, 0, 0, 1920, 1080)
+    assert restore == window_size.WindowRestore(False, (100, 80, 1296, 759))
+    controls.tap.assert_called_once_with("f11", mock.ANY)
+
+
+def test_1920x1200_with_double_height_taskbar_is_refused(tmp_path, monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=96)
+    assert not window_size.display_fits_game(display)
+    check = _display_setup_check(tmp_path, monkeypatch, [display])
+    assert check["state"] == "bad"
+    assert check["detail"] == NO_DISPLAY_DETAIL
+
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    with pytest.raises(RuntimeError, match="1920x1104"):
+        window_size._prepare_roblox_window_unchecked(geometry, mock.Mock(), mock.Mock(), "current")
+
+    user32.SetWindowPos.assert_not_called()
+
+
+def test_1920x1200_with_vertical_side_taskbar_is_refused(tmp_path, monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=60, taskbar_edge="left")
+    assert not window_size.display_fits_game(display)
+    assert _display_setup_check(tmp_path, monkeypatch, [display])["state"] == "bad"
+
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    with pytest.raises(RuntimeError, match="1860x1200"):
+        window_size._prepare_roblox_window_unchecked(geometry, mock.Mock(), mock.Mock(), "current")
+
+    user32.SetWindowPos.assert_not_called()
+
+
+def test_1920x1100_without_taskbar_is_refused(tmp_path, monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1100, taskbar=0)
+    assert not window_size.display_fits_game(display)
+    assert _display_setup_check(tmp_path, monkeypatch, [display])["state"] == "bad"
+
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (100, 80, 1296, 759))
+    geometry = roblox_window.client_geometry(100)
+    with pytest.raises(RuntimeError, match="1920x1100"):
+        window_size._prepare_roblox_window_unchecked(geometry, mock.Mock(), mock.Mock(), "current")
+
+    user32.SetWindowPos.assert_not_called()
+
+
+def test_setup_checks_multi_monitor_accepts_when_any_display_fits(tmp_path, monkeypatch):
+    ultrawide = _display("DISPLAY1", 0, 0, 2560, 1080, taskbar=48, primary=True)
+    tall = _display("DISPLAY2", 2560, 0, 1920, 1200, taskbar=48, primary=False)
+    small = _display("DISPLAY2", 2560, 0, 1600, 900, taskbar=48, primary=False)
+
+    assert _display_setup_check(tmp_path, monkeypatch, [ultrawide, tall])["state"] == "ok"
+    bad = _display_setup_check(tmp_path, monkeypatch, [ultrawide, small])
+    assert bad["state"] == "bad"
+    assert bad["detail"] == NO_DISPLAY_DETAIL
+
+
+def test_1920x1200_retry_realigns_after_cross_monitor_dpi_frame_change(monkeypatch, fake_clock):
+    primary = _display("DISPLAY1", 0, 0, 2560, 1440, taskbar=48, primary=True)
+    secondary = _display("DISPLAY2", 2560, 0, 1920, 1200, taskbar=60, primary=False)
+    frames = {"DISPLAY1": (16, 39), "DISPLAY2": (20, 47)}
+    user32, _state = _install_fake_desktop(
+        monkeypatch, [primary, secondary], (100, 80, 1296, 759), frames=frames
+    )
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "secondary"
+    )
+
+    assert user32.SetWindowPos.call_args_list == [
+        mock.call(100, None, 2552, 10, 1936, 1119, 0x0004 | 0x0010),
+        mock.call(100, None, 2550, 6, 1940, 1127, 0x0004 | 0x0010),
+    ]
+    assert updated == roblox_window.RobloxGeometry(100, 2560, 43, 1920, 1080)
+
+
+def test_high_dpi_primary_moves_to_100pct_1920x1200_secondary(monkeypatch, fake_clock):
+    primary = _display("DISPLAY1", 0, 0, 3840, 2160, taskbar=96, primary=True)
+    secondary = _display("DISPLAY2", 3840, 0, 1920, 1200, taskbar=48, primary=False)
+    frames = {"DISPLAY1": (32, 78), "DISPLAY2": (16, 39)}
+    user32, _state = _install_fake_desktop(
+        monkeypatch, [primary, secondary], (100, 80, 1312, 798), frames=frames
+    )
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "secondary"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, 3832, 16, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 3840, 47, 1920, 1080)
+
+
+def test_late_move_of_already_1080p_window_waits_for_target_1920x1200_display(
+    monkeypatch, fake_clock
+):
+    primary = _display("DISPLAY1", 0, 0, 2560, 1440, taskbar=48, primary=True)
+    secondary = _display("DISPLAY2", 2560, 0, 1920, 1200, taskbar=48, primary=False)
+    pending = []
+    polls_after_move = [0]
+
+    user32, state = _install_fake_desktop(
+        monkeypatch,
+        [primary, secondary],
+        (312, 136, 1936, 1119),
+        on_move=lambda _state, rect: pending.append(rect),
+    )
+    original_get_client = user32.GetClientRect.side_effect
+
+    def delayed_client_rect(hwnd, pointer):
+        if pending:
+            polls_after_move[0] += 1
+            if polls_after_move[0] >= 2:
+                state["rect"] = pending.pop()
+        return original_get_client(hwnd, pointer)
+
+    user32.GetClientRect.side_effect = delayed_client_rect
+    geometry = roblox_window.client_geometry(100)
+    updated, _restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "secondary"
+    )
+
+    assert polls_after_move[0] == 2
+    assert updated == roblox_window.RobloxGeometry(100, 2560, 47, 1920, 1080)
+
+
+def test_fullscreen_1920x1200_exits_fullscreen_and_places_overhanging_window(
+    monkeypatch, fake_clock
+):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48)
+    _user32, state = _install_fake_desktop(
+        monkeypatch, [display], (0, 0, 1920, 1200), fullscreen=True
+    )
+    controls = mock.Mock()
+
+    def leave_fullscreen(key, _guard):
+        assert key == "f11"
+        state["fullscreen"] = False
+        state["rect"] = (100, 80, 1296, 759)
+
+    controls.tap.side_effect = leave_fullscreen
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, controls, mock.Mock(), "current"
+    )
+
+    controls.tap.assert_called_once_with("f11", mock.ANY)
+    assert updated == roblox_window.RobloxGeometry(100, 0, 47, 1920, 1080)
+    assert restore == window_size.WindowRestore(True, (0, 0, 1920, 1200))
+
+
+def test_restart_reuses_already_placed_overhanging_1920x1200_window(monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48)
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (-8, 16, 1936, 1119))
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "current"
+    )
+
+    assert updated == geometry
+    assert restore is None
+    user32.SetWindowPos.assert_not_called()
+
+
+def test_restart_repositions_1920x1080_window_dragged_off_1920x1200_edge(monkeypatch, fake_clock):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48)
+    user32, _state = _install_fake_desktop(monkeypatch, [display], (92, 16, 1936, 1119))
+    geometry = roblox_window.client_geometry(100)
+    updated, restore = window_size._prepare_roblox_window_unchecked(
+        geometry, mock.Mock(), mock.Mock(), "current"
+    )
+
+    user32.SetWindowPos.assert_called_once_with(100, None, -8, 16, 1936, 1119, 0x0004 | 0x0010)
+    assert updated == roblox_window.RobloxGeometry(100, 0, 47, 1920, 1080)
+    assert restore == window_size.WindowRestore(False, (92, 16, 1936, 1119))
+
+
+def test_restore_from_overhanging_1920x1200_window_does_not_toggle_fullscreen(
+    monkeypatch, fake_clock
+):
+    display = _display("DISPLAY1", 0, 0, 1920, 1200, taskbar=48)
+    _user32, state = _install_fake_desktop(monkeypatch, [display], (-8, 16, 1936, 1119))
+    geometry = roblox_window.client_geometry(100)
+    controls = mock.Mock()
+    window_size.restore_roblox_window(
+        window_size.WindowRestore(False, (100, 80, 1296, 759)), geometry, controls, mock.Mock()
+    )
+
+    controls.tap.assert_not_called()
+    assert state["rect"] == (100, 80, 1296, 759)

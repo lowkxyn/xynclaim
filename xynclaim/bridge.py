@@ -800,7 +800,15 @@ class XynClaimAPI:
         roblox = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "Versions"
         installed = any(roblox.glob("*/RobloxPlayerBeta.exe"))
         displays = window_size.list_displays()
-        fits = any(display.width >= 1920 and display.height >= 1080 for display in displays)
+        fits = any(window_size.display_fits_game(display) for display in displays)
+        display_detail = (
+            "A suitable display is available"
+            if fits
+            else (
+                "No display has room for a 1920x1080 game window with its title bar. "
+                "Use 1920x1080, 1920x1200 or anything larger"
+            )
+        )
         try:
             from winrt.windows.media.ocr import OcrEngine
             ocr_ready = OcrEngine.try_create_from_user_profile_languages() is not None
@@ -808,7 +816,7 @@ class XynClaimAPI:
             ocr_ready = False
         return [
             {"id": "roblox", "state": "ok" if installed else "bad", "title": "Roblox installed", "detail": "Roblox player found" if installed else "XynClaim couldn't find Roblox for this Windows user. Install Roblox from roblox.com. XynClaim never installs anything itself."},
-            {"id": "display", "state": "ok" if fits else "bad", "title": "1920x1080 display", "detail": "A suitable display is available" if fits else "Connect a display that fits a 1920x1080 client area"},
+            {"id": "display", "state": "ok" if fits else "bad", "title": "1920x1080 display", "detail": display_detail},
             {"id": "ocr", "state": "ok" if ocr_ready else "warn", "title": "Windows OCR", "detail": "OCR language available" if ocr_ready else "Install an English OCR language in Windows Settings > Language"},
             {"id": "desktop", "state": "warn", "title": "Unlocked desktop", "detail": "Keep the desktop unlocked during runs"},
         ]

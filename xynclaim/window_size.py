@@ -194,6 +194,10 @@ def _prepare_exact_fullscreen(
     )
 
 
+DEFAULT_FRAME_WIDTH = 16
+DEFAULT_FRAME_HEIGHT = 39
+
+
 def _windowed_target_bounds(
     target_display: DisplayInfo, frame_width: int, frame_height: int
 ) -> tuple[int, int, int, int] | None:
@@ -201,11 +205,43 @@ def _windowed_target_bounds(
     work_height = target_display.work_height
     outer_width = SCREEN_WIDTH + frame_width
     outer_height = SCREEN_HEIGHT + frame_height
-    if outer_width > work_width or outer_height > work_height:
+    if SCREEN_WIDTH > work_width or outer_height > work_height:
         return None
-    x = target_display.work_left + (work_width - outer_width) // 2
+    if outer_width <= work_width:
+        x = target_display.work_left + (work_width - outer_width) // 2
+    else:
+        # Windows' side borders are invisible, so let them overhang and place the
+        # 1920 px client area flush with the display's work-area left edge.
+        x = target_display.work_left - frame_width // 2
     y = target_display.work_top + (work_height - outer_height) // 2
     return x, y, outer_width, outer_height
+
+
+def display_fits_game(
+    display: DisplayInfo,
+    frame_width: int = DEFAULT_FRAME_WIDTH,
+    frame_height: int = DEFAULT_FRAME_HEIGHT,
+) -> bool:
+    """Whether a display can hold a 1920x1080 client, either fullscreen or windowed."""
+    if (display.width, display.height) == (SCREEN_WIDTH, SCREEN_HEIGHT):
+        return True
+    return _windowed_target_bounds(display, frame_width, frame_height) is not None
+
+
+def _client_fits_display(geometry: RobloxGeometry, display: DisplayInfo) -> bool:
+    if (geometry.left, geometry.top, geometry.width, geometry.height) == (
+        display.left,
+        display.top,
+        display.width,
+        display.height,
+    ):
+        return True
+    return (
+        display.work_left <= geometry.left
+        and geometry.left + geometry.width <= display.work_left + display.work_width
+        and display.work_top <= geometry.top
+        and geometry.top + geometry.height <= display.work_top + display.work_height
+    )
 
 
 def _leave_roblox_fullscreen(
@@ -246,6 +282,7 @@ def _prepare_roblox_window_unchecked(
     if (
         (geometry.width, geometry.height) == (SCREEN_WIDTH, SCREEN_HEIGHT)
         and current_display.device == target_display.device
+        and _client_fits_display(geometry, target_display)
     ):
         return geometry, None
 
@@ -281,18 +318,27 @@ def _prepare_roblox_window_unchecked(
         raise RuntimeError("Roblox reported invalid window-frame dimensions")
 
     bounds = _windowed_target_bounds(target_display, frame_width, frame_height)
+    if (
+        bounds is None
+        and current_display.device != target_display.device
+        and display_fits_game(target_display)
+    ):
+        # A window starting on a higher-DPI display can measure a thicker frame than
+        # it will have after moving to target_display; try the usual frame once.
+        bounds = _windowed_target_bounds(
+            target_display, DEFAULT_FRAME_WIDTH, DEFAULT_FRAME_HEIGHT
+        )
     if bounds is None:
-        if (target_display.width, target_display.height) == (
-            SCREEN_WIDTH,
-            SCREEN_HEIGHT,
-        ):
+        if display_fits_game(target_display, frame_width, frame_height):
             updated = _prepare_exact_fullscreen(
                 geometry, target_display, controls, focus_guard
             )
             return updated, WindowRestore(was_fullscreen, original_rect)
         raise RuntimeError(
-            f"The Roblox display work area ({target_display.work_width}x{target_display.work_height}) can't fit "
-            f"a {SCREEN_WIDTH}x{SCREEN_HEIGHT} client window"
+            f"The Roblox display work area ({target_display.work_width}"
+            f"x{target_display.work_height}) can't fit a {SCREEN_WIDTH}x{SCREEN_HEIGHT} "
+            f"client window with its title bar "
+            f"(needs at least {SCREEN_WIDTH}x{SCREEN_HEIGHT + frame_height})"
         )
     x, y, outer_width, outer_height = bounds
     updated: RobloxGeometry | None = None
@@ -308,15 +354,31 @@ def _prepare_roblox_window_unchecked(
             focus_guard()
             time.sleep(0.15)
             updated = roblox_window.client_geometry(geometry.hwnd)
-            if updated and (updated.width, updated.height) == (SCREEN_WIDTH, SCREEN_HEIGHT):
+            if (
+                updated
+                and (updated.width, updated.height) == (SCREEN_WIDTH, SCREEN_HEIGHT)
+                and _client_fits_display(updated, target_display)
+            ):
                 return updated, WindowRestore(was_fullscreen, original_rect)
         if updated is None:
             break
-        outer_width += SCREEN_WIDTH - updated.width
-        outer_height += SCREEN_HEIGHT - updated.height
-        if outer_width > target_display.work_width or outer_height > target_display.work_height:
+        frame_width = outer_width - updated.width
+        frame_height = outer_height - updated.height
+        if frame_width < 0 or frame_height < 0:
             break
+        bounds = _windowed_target_bounds(target_display, frame_width, frame_height)
+        if bounds is None:
+            break
+        x, y, outer_width, outer_height = bounds
     final = roblox_window.client_geometry(geometry.hwnd)
+    if (
+        final is not None
+        and (final.width, final.height) == (SCREEN_WIDTH, SCREEN_HEIGHT)
+        and not _client_fits_display(final, target_display)
+    ):
+        raise RuntimeError(
+            f"Roblox client ({final.left}, {final.top}) did not land inside the selected display"
+        )
     size = f"{final.width}x{final.height}" if final else "unavailable"
     raise RuntimeError(
         f"Roblox window sizing ended at {size} instead of {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
