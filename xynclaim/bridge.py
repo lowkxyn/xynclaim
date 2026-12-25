@@ -19,7 +19,16 @@ import threading
 import time
 from typing import Any, Callable
 
-from xynclaim import APP_NAME, APP_VERSION, engine, paths, roblox_window, server_access, window_size
+from xynclaim import (
+    APP_NAME,
+    APP_VERSION,
+    claim_state,
+    engine,
+    paths,
+    roblox_window,
+    server_access,
+    window_size,
+)
 from xynclaim import schedule
 from xynclaim import stats, window_icon
 from xynclaim.settings import (
@@ -396,14 +405,14 @@ class XynClaimAPI:
         settings = self._settings()
         if config.get("scheduled_day1") == "hold":
             modes = dict(settings.sequence_modes)
-            state = engine.load_claim_state()
+            state = claim_state.load_claim_state()
             # The planner's hold mode is the existing way to suppress a Day 1 claim.
             for slot in slots:
                 observed = state.get(str(slot), {})
                 if isinstance(observed, dict) and observed.get("next_day") == 1:
                     modes[slot] = "hold"
             settings = replace(settings, sequence_modes=modes)
-        decision = plan_sequence_claims(settings, slots, engine.load_claim_state())
+        decision = plan_sequence_claims(settings, slots, claim_state.load_claim_state())
         due_slots = list(decision.due_slots)
         if not due_slots:
             held = ", ".join(map(str, decision.held_slots)) or "none"
@@ -597,11 +606,11 @@ class XynClaimAPI:
         return records
 
     def get_stats(self) -> dict[str, object]:
-        return stats.summarize(self._all_history(), engine.load_claim_state(), self._settings().slot_count)
+        return stats.summarize(self._all_history(), claim_state.load_claim_state(), self._settings().slot_count)
 
     def get_slot_stats(self, slot: int) -> dict[str, object]:
         stats.validate_slot(slot)
-        return stats.summarize_slot(self._all_history(), engine.load_claim_state(), slot)
+        return stats.summarize_slot(self._all_history(), claim_state.load_claim_state(), slot)
 
     def export_stats_csv(self, slot: int | None = None) -> dict[str, str]:
         if slot is not None:
@@ -631,7 +640,7 @@ class XynClaimAPI:
 
     def get_streak(self) -> dict[str, object]:
         settings = self._settings()
-        state = engine.load_claim_state()
+        state = claim_state.load_claim_state()
         today = datetime.now().astimezone().date()
         todays_rewards: dict[int, str | None] = {}
         for record in self._all_history():
@@ -668,10 +677,10 @@ class XynClaimAPI:
                           "streak_day": day,
                           "stale": stale and day is not None,
                           "next_day": next_day,
-                          "next_reward": engine.DAILY_REWARDS.get(next_day),
+                          "next_reward": claim_state.DAILY_REWARDS.get(next_day),
                           "mode": settings.sequence_modes.get(slot, "always"),
                           "align_target": settings.sequence_align_targets.get(slot)})
-        return {"track": [{"day": day, "reward": reward} for day, reward in engine.DAILY_REWARDS.items()], "slots": slots}
+        return {"track": [{"day": day, "reward": reward} for day, reward in claim_state.DAILY_REWARDS.items()], "slots": slots}
 
     def get_run(self, started_utc: object) -> dict[str, object] | None:
         for record in reversed(self._all_history()):

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, hotkey
+from xynclaim import bridge, claim_state, hotkey
 from xynclaim.bridge import XynClaimAPI
 from xynclaim.settings import SettingsError, default_settings, load_settings, save_settings
 
@@ -108,7 +108,7 @@ def win32(monkeypatch):
     kernel32.GetCurrentThreadId.side_effect = threading.get_ident
     monkeypatch.setattr(hotkey.ctypes, "windll", SimpleNamespace(user32=user32, kernel32=kernel32, shell32=mock.Mock()))
     monkeypatch.setattr(bridge.XynClaimAPI, "_monitor_options", lambda self: [])
-    monkeypatch.setattr(bridge.engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setattr(bridge.XynClaimAPI, "_all_history", lambda self: [])
     return SimpleNamespace(user32=user32, messages=messages, calls=calls, blocked=blocked, bindings=bindings)
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from xynclaim import engine, stats, window_size
+from xynclaim import claim_state, stats, window_size
 from xynclaim.bridge import XynClaimAPI
 from xynclaim.settings import default_settings, save_settings
 
@@ -176,7 +176,7 @@ def test_slot_api_includes_historical_slots_outside_current_slot_count(tmp_path,
     save_settings(path, replace(default_settings(), slot_count=1, slots=(1,)))
     api = XynClaimAPI(path)
     monkeypatch.setattr(api, "_all_history", lambda: [record("2026-09-28T12:00:00+00:00", [result(12, "500 Zeni")])])
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"12": {"claimed_day": 3}})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"12": {"claimed_day": 3}})
     summary = api.get_slot_stats(12)
     assert summary["slot"] == 12
     assert summary["claims"] == 1
@@ -272,6 +272,6 @@ def test_dragon_balls_are_received_only_and_slot_specific(tmp_path, monkeypatch)
     ])]
     api = XynClaimAPI(tmp_path / "settings.json")
     monkeypatch.setattr(api, "_all_history", lambda: records)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     assert api.get_slot_stats(1)["dragon_balls_detail"] == [["3-Star", 2]]
     assert api.get_slot_stats(2)["dragon_balls_detail"] == [["7-Star", 9]]

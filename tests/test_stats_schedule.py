@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from xynclaim import engine, paths
+from xynclaim import claim_state, engine, paths
 from xynclaim import app as xynclaim_app
 from xynclaim import schedule
 from xynclaim.settings import default_settings, load_settings, save_settings
@@ -100,7 +100,7 @@ def test_scheduled_day1_uses_existing_hold_mode(tmp_path):
     report = engine.RunReport("test", "start", "finish", 1.0, "owner", "private", 2, [], [])
     runner = mock.MagicMock()
     runner.run.return_value = report
-    with mock.patch.object(engine, "load_claim_state", return_value={
+    with mock.patch.object(claim_state, "load_claim_state", return_value={
         "1": {"next_day": 1}, "2": {"next_day": 2}
     }), mock.patch.object(engine, "DBOGRunner", return_value=runner) as runner_type:
         started = api.start_run({"slot_count": 2, "slots": [1, 2], "access_mode": "owner",
@@ -208,7 +208,7 @@ def test_history_endpoints_ignore_invalid_slots(tmp_path, monkeypatch, slots):
     history.write_text(json.dumps(run_record("2026-09-28T12:00:00+00:00", slots)) + '\n{"partial":', encoding="utf-8")
     monkeypatch.setattr(paths, "HISTORY_PATH", history)
     monkeypatch.setattr(paths, "HISTORY_LOCK_PATH", tmp_path / ".history.lock")
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     api = XynClaimAPI(tmp_path / "settings.json")
     state = api.get_state()
@@ -223,7 +223,7 @@ def test_streak_validates_days_and_shows_unread_claim(tmp_path, monkeypatch):
     api = XynClaimAPI(tmp_path / "settings.json")
     now = datetime.now(timezone.utc).isoformat()
     monkeypatch.setattr(api, "_all_history", lambda: [run_record(now, [slot(1, None, "claimed_unverified")])])
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"1": {"claimed_day": True, "next_day": {"old": 3}}})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"1": {"claimed_day": True, "next_day": {"old": 3}}})
     streak = api.get_streak()["slots"][0]
     assert streak["streak_day"] is None
     assert streak["next_day"] is None
@@ -290,7 +290,7 @@ def test_invalid_local_timestamp_does_not_crash_read_endpoints(tmp_path, monkeyp
     records = [run_record("0001-01-01T00:00:00+00:00", [slot(1, "10 Zeni")])]
     api = XynClaimAPI(tmp_path / "settings.json")
     monkeypatch.setattr(api, "_all_history", lambda: records)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     assert summarize(records, {}, 1)["totals"]["claims"] == 1
     assert len(api.get_streak()["slots"]) == 12

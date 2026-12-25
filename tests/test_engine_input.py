@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, mouse_keyboard, roblox_window
+from xynclaim import claim_state, errors, mouse_keyboard, roblox_window
 from test_core import bare_runner
 
 
@@ -22,9 +22,9 @@ def test_stopped_normal_input_is_never_dispatched(method, args):
 
 @pytest.mark.parametrize("ambiguous", [False, True])
 def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engine_files, monkeypatch, fake_clock, ambiguous):
-    claimer.update_claim_state(1, 4)
+    claim_state.update_claim_state(1, 4)
     runner = bare_runner(stop_event=threading.Event(), geometry=None, input=mock.Mock())
-    runner.mark_pending_claim = claimer.mark_pending_claim
+    runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.open_private_slot = mock.Mock()
     runner.wait_for_daily_or_world = mock.Mock(return_value=("daily", "daily"))
     runner.tap = mock.Mock()
@@ -44,7 +44,7 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
     with pytest.raises(errors.FocusLost):
         runner.process_slot(1)
 
-    saved = claimer.load_claim_state()["1"]
+    saved = claim_state.load_claim_state()["1"]
     assert saved["claimed_day"] == 4 and saved["next_day"] == 5
     assert ("pending_claim" in saved) is ambiguous
 
@@ -113,10 +113,10 @@ def test_partial_button_packet_releases_the_button_without_pressing_again(run_en
 
 @pytest.mark.parametrize("failed_packet", [1, 5])
 def test_real_input_boundary_controls_pending_intent_recovery(run_environment, monkeypatch, fake_clock, failed_packet):
-    claimer.update_claim_state(1, 4)
+    claim_state.update_claim_state(1, 4)
     runner = run_environment()
     runner.process_slot = claimer.DBOGRunner.process_slot.__get__(runner)
-    runner.mark_pending_claim = claimer.mark_pending_claim
+    runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.open_private_slot = mock.Mock()
     runner.wait_for_daily_or_world = mock.Mock(return_value=("daily", "daily"))
     runner.tap = mock.Mock()
@@ -137,16 +137,16 @@ def test_real_input_boundary_controls_pending_intent_recovery(run_environment, m
     with pytest.raises(RuntimeError, match="Windows accepted only"):
         runner.process_slot(1)
 
-    saved = claimer.load_claim_state()["1"]
+    saved = claim_state.load_claim_state()["1"]
     assert saved["claimed_day"] == 4
     assert ("pending_claim" in saved) is (failed_packet == 5)
 
 
 @pytest.mark.parametrize("retry_day", [None, 6])
 def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_files, fake_clock, retry_day):
-    claimer.update_claim_state(1, 4)
+    claim_state.update_claim_state(1, 4)
     runner = bare_runner()
-    runner.mark_pending_claim = claimer.mark_pending_claim
+    runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.open_private_slot = mock.Mock()
     runner.wait_for_daily_or_world = mock.Mock(return_value=("daily", "daily"))
     runner.tap = mock.Mock()
@@ -160,14 +160,14 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
         runner.process_slot(1)
 
     assert runner.click.call_count == 1
-    saved = claimer.load_claim_state()["1"]
-    assert saved["claimed_day"] == 4 and claimer.pending_claim_day(saved) == 5
+    saved = claim_state.load_claim_state()["1"]
+    assert saved["claimed_day"] == 4 and claim_state.pending_claim_day(saved) == 5
 
 
 def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_files, fake_clock):
-    claimer.update_claim_state(1, 4)
+    claim_state.update_claim_state(1, 4)
     runner = bare_runner()
-    runner.mark_pending_claim = claimer.mark_pending_claim
+    runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.screenshot = mock.Mock(return_value="before")
     runner.detector.matches.return_value = (True, 0.9)
     # Simulate an accepted button with unreadable confirmation OCR.
@@ -185,13 +185,13 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
 
     runner.click.assert_called_once_with(*claimer.CLAIM_BUTTON, before_button_send=mock.ANY)
     runner.read_claim_button.assert_called_once_with("claimed panel")
-    saved = claimer.load_claim_state()["1"]
-    assert saved["claimed_day"] == 4 and claimer.pending_claim_day(saved) == 5
+    saved = claim_state.load_claim_state()["1"]
+    assert saved["claimed_day"] == 4 and claim_state.pending_claim_day(saved) == 5
 
 
 def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_files, fake_clock):
     runner = bare_runner()
-    runner.mark_pending_claim = claimer.mark_pending_claim
+    runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.return_value = (True, 0.9)
     runner.read_streak = mock.Mock(return_value=4)
@@ -211,7 +211,7 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
         mock.call(*claimer.CLAIM_BUTTON),
     ]
     runner.read_claim_button.assert_called_once_with("daily")
-    assert claimer.pending_claim_day(claimer.load_claim_state()["1"]) == 5
+    assert claim_state.pending_claim_day(claim_state.load_claim_state()["1"]) == 5
 
 
 def test_navigation_still_retries_a_recognized_source():

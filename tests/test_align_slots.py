@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine, errors, mouse_keyboard, vision
+from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, vision
 from xynclaim.settings import (
     SettingsError, default_settings, load_settings, save_settings,
     order_sequence_slots, plan_sequence_claims, recorded_day_today,
@@ -122,8 +122,8 @@ def test_previous_reset_cycle_across_dst(now, stamp):
 
 def test_live_target_claim_wins_over_saved_history(monkeypatch):
     runner = panel_runner(day=6, claimed_days_today={1: (6, datetime.now(timezone.utc))})
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"1": observed(10), "2": {"next_day": 1}})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"1": observed(10), "2": {"next_day": 1}})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 6
     runner.click_claim_button.assert_called_once()
     assert runner.claimed_days_today[2][0] == 6
@@ -132,7 +132,7 @@ def test_live_target_claim_wins_over_saved_history(monkeypatch):
 @pytest.mark.parametrize("target_day,slot_day", [(10, 6), (14, 1), (1, 14)])
 def test_live_mismatch_holds_without_claim_or_restore(monkeypatch, target_day, slot_day):
     runner = panel_runner(day=slot_day, claimed_days_today={1: (target_day, datetime.now(timezone.utc))})
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     runner.detector.matches.return_value = (True, 1.0)  # Restore offered.
     with pytest.raises(errors.SlotHeld, match=f"slot 2 is on Day {slot_day}, slot 1 on Day {target_day}"):
         runner.process_slot(2)
@@ -145,8 +145,8 @@ def test_live_mismatch_holds_without_claim_or_restore(monkeypatch, target_day, s
 def test_unselected_target_today_previous_and_stale(monkeypatch, age, day, expected_claim):
     stamp = datetime.now(timezone.utc) - timedelta(days=age)
     runner = panel_runner(day=6)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"1": observed(day, stamp)})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"1": observed(day, stamp)})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     if expected_claim:
         assert runner.process_slot(2).day == 6
     else:
@@ -158,15 +158,15 @@ def test_unselected_target_today_previous_and_stale(monkeypatch, age, day, expec
 def test_unknown_target_claims_and_explains_why(monkeypatch):
     logged = []
     runner = panel_runner(day=1, log=logged.append)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"2": {"next_day": 6}})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"2": {"next_day": 6}})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 1
     assert any("unknown; claiming the live Day 1" in line for line in logged)
 
 
 def test_chain_waits_if_target_was_held(monkeypatch):
     runner = panel_runner(results=[engine.SlotResult(1, "held", 6, 0)])
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     with pytest.raises(errors.SlotHeld, match="target skipped today"):
         runner.process_slot(2)
     runner.click_claim_button.assert_not_called()
@@ -187,7 +187,7 @@ def test_bridge_start_and_api_shapes(tmp_path, monkeypatch):
     api = bridge.XynClaimAPI(tmp_path / "settings.json")
     settings = replace(default_settings(3), sequence_align_targets={2: 1, 3: 2})
     monkeypatch.setattr(api, "_settings", lambda: settings)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     monkeypatch.setattr(api, "_all_history", lambda: [])
     runner = mock.Mock(results=[])
     runner.run.return_value = engine.RunReport("test", "start", "end", 0, "owner", "private", 3, [], [])
@@ -219,16 +219,16 @@ def test_in_run_target_without_a_claim_does_not_use_yesterdays_prediction(monkey
     runner = panel_runner(day=1, slots=[1, 2], log=logged.append,
                           results=[engine.SlotResult(1, "no_daily", None, 0)])
     previous = datetime.now(timezone.utc) - timedelta(days=1)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"1": observed(9, previous)})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"1": observed(9, previous)})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 1
     assert any("unknown" in line for line in logged)
 
 
 def test_unreadable_held_target_does_not_permanently_block_followers(monkeypatch):
     runner = panel_runner(day=1, slots=[1, 2], results=[engine.SlotResult(1, "held", None, 0)])
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 1
 
 
@@ -236,8 +236,8 @@ def test_chain_claims_live_days_in_order_even_when_saved_days_differ(monkeypatch
     runner = panel_runner(day=1, slots=[1, 2, 3])
     runner.slot_mismatch_policies = {2: "align", 3: "align"}
     runner.sequence_align_targets = {2: 1, 3: 2}
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"2": {"next_day": 6}, "3": {"next_day": 10}})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"2": {"next_day": 6}, "3": {"next_day": 10}})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     for slot in (1, 2, 3):
         runner.results.append(runner.process_slot(slot))
     assert [result.day for result in runner.results] == [1, 1, 1]
@@ -271,7 +271,7 @@ def test_bridge_keeps_user_order_without_dependencies(tmp_path, monkeypatch):
     api = bridge.XynClaimAPI(tmp_path / "settings.json")
     settings = replace(default_settings(4), sequence_modes=dict.fromkeys(range(1, 5), "always"))
     monkeypatch.setattr(api, "_settings", lambda: settings)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     runner = mock.Mock(results=[])
     runner.run.return_value = engine.RunReport("test", "start", "end", 0, "owner", "private", 4, [], [])
     with mock.patch.object(engine, "DBOGRunner", return_value=runner) as constructor:

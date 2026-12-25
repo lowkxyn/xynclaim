@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine, errors, mouse_keyboard, vision
+from xynclaim import bridge, claim_state, engine, errors, mouse_keyboard, vision
 from xynclaim.engine import save_report as save_run_report
 from xynclaim.settings import SettingsError, default_settings, load_settings, save_settings, plan_sequence_claims, validate_sequence
 from test_align_slots import panel_runner
@@ -20,8 +20,8 @@ def sync_runner(day=1, slots=None, modes=None, **attrs):
 def test_sync_claims_non_day_one_using_visible_day(monkeypatch, day):
     logged = []
     runner = sync_runner(day, log=logged.append)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"2": {"next_day": 1}})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"2": {"next_day": 1}})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == day
     runner.click_claim_button.assert_called_once()
     assert any("using the visible day" in line for line in logged)
@@ -33,7 +33,7 @@ def test_sync_day_one_holds_until_other_sync_slots_are_seen(monkeypatch, restore
     runner = sync_runner(slots=[2, 3, 5])
     runner.slot_mismatch_policies[5] = "sync"
     runner.detector.matches.return_value = (restore, 1.0)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
     with pytest.raises(errors.SlotHeld, match="waiting for slots 3, 5") as held:
         runner.process_slot(2)
     assert held.value.day == 1
@@ -46,8 +46,8 @@ def test_sync_day_one_holds_until_other_sync_slots_are_seen(monkeypatch, restore
 def test_last_sync_slot_claims_day_one_directly(monkeypatch, restore):
     runner = sync_runner(sync_day_one_seen={2})
     runner.detector.matches.return_value = (restore, 1.0)
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {"3": {"next_day": 8}})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {"3": {"next_day": 8}})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(3).day == 1
     assert runner.sync_day_one_seen == {2, 3}
     runner.click_claim_button.assert_called_once()
@@ -55,8 +55,8 @@ def test_last_sync_slot_claims_day_one_directly(monkeypatch, restore):
 
 def test_only_selected_sync_slots_count(monkeypatch):
     runner = sync_runner(slots=[1, 2, 3, 4], modes={1: "always", 2: "sync", 3: "hold", 4: "align", 5: "sync"})
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     assert runner.process_slot(2).day == 1
     runner.click_claim_button.assert_called_once()
 
@@ -69,8 +69,8 @@ def run_with_panels(run_environment, monkeypatch, days, modes=None):
         setattr(runner, name, getattr(panel, name))
     runner.detect_claim_day.side_effect = lambda screen: days[runner.open_private_slot.call_args.args[0]]
     runner.process_slot = mock.Mock(wraps=engine.DBOGRunner.process_slot.__get__(runner))
-    monkeypatch.setattr(engine, "load_claim_state", lambda: {})
-    monkeypatch.setattr(engine, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: {})
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     return runner
 
 

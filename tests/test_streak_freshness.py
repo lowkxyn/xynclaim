@@ -2,14 +2,14 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 
-from xynclaim import engine
+from xynclaim import claim_state
 from xynclaim import bridge
 from xynclaim.settings import next_reported_reset
 
 
 def streak_for(monkeypatch, claimed_utc):
     state = {"1": {"claimed_day": 6, "next_day": 7, "claimed_utc": claimed_utc}}
-    monkeypatch.setattr(engine, "load_claim_state", lambda: state)
+    monkeypatch.setattr(claim_state, "load_claim_state", lambda: state)
     api = bridge.XynClaimAPI(Path(tempfile.mkdtemp()) / "settings.json")
     monkeypatch.setattr(api, "_all_history", lambda: [])
     return api.get_streak()["slots"][0]

@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import claim_state, errors
 from test_core import bare_runner
 
 
@@ -19,8 +19,8 @@ def accepted_claim_runner(make_runner, monkeypatch):
     runner.screenshot.return_value = "diagnostic"
     runner.read_receipt_rewards = mock.Mock(return_value=(["31,250 Zeni"], "receipt"))
     runner.save_receipt_region = mock.Mock(return_value=Path("receipt.png"))
-    monkeypatch.setattr(claimer, "load_claim_state", mock.Mock(return_value={}))
-    monkeypatch.setattr(claimer, "update_claim_state", mock.Mock())
+    monkeypatch.setattr(claim_state, "load_claim_state", mock.Mock(return_value={}))
+    monkeypatch.setattr(claim_state, "update_claim_state", mock.Mock())
     return runner
 
 
@@ -36,9 +36,9 @@ def test_accepted_claim_survives_receipt_and_state_failures(run_environment, mon
     elif failure == "image":
         runner.save_receipt_region.side_effect = OSError("disk full")
     elif failure == "state":
-        claimer.update_claim_state.side_effect = OSError("state disk full")
+        claim_state.update_claim_state.side_effect = OSError("state disk full")
     elif failure == "verified_state":
-        claimer.update_claim_state.side_effect = [None, OSError("state disk full")]
+        claim_state.update_claim_state.side_effect = [None, OSError("state disk full")]
     else:
         runner.read_receipt_rewards.side_effect = KeyboardInterrupt()
         runner.screenshot.side_effect = KeyboardInterrupt()
@@ -91,7 +91,7 @@ def test_claim_day_is_rechecked_on_the_actual_preclick_frame(run_environment, mo
 
     runner.click.assert_not_called()
     runner.mark_pending_claim.assert_not_called()
-    claimer.update_claim_state.assert_not_called()
+    claim_state.update_claim_state.assert_not_called()
 
 
 def test_confirm_claim_day_falls_back_to_streak_when_hover_hides_button_text():

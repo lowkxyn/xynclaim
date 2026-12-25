@@ -22,6 +22,7 @@ import numpy as np
 from xynclaim import (
     APP_NAME,
     APP_VERSION,
+    claim_state,
     mouse_keyboard,
     ocr,
     paths,
@@ -31,6 +32,7 @@ from xynclaim import (
     vision,
     window_size,
 )
+from xynclaim.claim_state import DAILY_REWARDS
 from xynclaim.errors import (
     FocusLost,
     JoinCodeRejected,
@@ -82,26 +84,6 @@ WORLD_TIMEOUT = 90.0
 DAILY_GRACE_SECONDS = 10.0
 DAILY_SETTLE_STABLE_SAMPLES = 3
 DAILY_SETTLE_MIN_DWELL = 0.6
-
-
-DAILY_REWARDS = {
-    1: "10 min 2× XP",
-    2: "Zeni (Level × 25)",
-    3: "Random Dragon Ball (+100 MP if all held)",
-    4: "30 min 2× XP",
-    5: "Zeni (Level × 50)",
-    6: "10 random consumables",
-    7: "+200 Mastery Points",
-    8: "Zeni (Level × 75)",
-    9: "10 random consumables",
-    10: "60 min 2× Zeni",
-    11: "Zeni (Level × 100)",
-    12: "60 min 2× Drops",
-    13: "Random Dragon Ball (+100 MP if all held)",
-    # If all four Add-On Packs are already owned this becomes 1h of 2x Zeni,
-    # 2x Drops and 2x XP instead (per the 2026-01-24 patch note).
-    14: "Random Add-On Pack gamepass",
-}
 
 
 def prune_report_files(pattern: str, keep: int) -> None:
@@ -251,7 +233,7 @@ class DBOGRunner:
         self._shared_code_may_be_visible = False
         self._audio_restore: list[tuple[object, bool]] = []
         self._original_priority: int | None = None
-        self.mark_pending_claim = mark_pending_claim
+        self.mark_pending_claim = claim_state.mark_pending_claim
         # Switching away from Roblox stops the run instead of pulling Roblox back to
         # the front. Armed once window setup is done.
         self.stop_on_focus_loss = stop_on_focus_loss
@@ -931,7 +913,7 @@ class DBOGRunner:
             self.click(*CLAIM_BUTTON, before_button_send=before_button_send)
         except (Exception, KeyboardInterrupt):
             if not button_attempted:
-                clear_pending_claim(slot)
+                claim_state.clear_pending_claim(slot)
             raise
         for attempt in range(2):
             deadline = self.clock() + 5.0
@@ -998,7 +980,7 @@ class DBOGRunner:
         if loaded_state == "world":
             has_daily, daily_screen = self.wait_for_daily_grace()
             if not has_daily:
-                saved = load_claim_state().get(str(slot), {})
+                saved = claim_state.load_claim_state().get(str(slot), {})
                 if "pending_claim" in saved and not getattr(self, "inspect_only", False):
                     raise SlotHeld(
                         f"Slot {slot} has an unresolved pending claim; an absent daily "
@@ -1052,8 +1034,8 @@ class DBOGRunner:
                 server_route=server_route,
             )
             return self.return_after_recorded_result(result)
-        saved_record = load_claim_state().get(str(slot), {})
-        pending_day = pending_claim_day(saved_record)
+        saved_record = claim_state.load_claim_state().get(str(slot), {})
+        pending_day = claim_state.pending_claim_day(saved_record)
         if "pending_claim" in saved_record and pending_day is None:
             raise SlotHeld(f"Slot {slot} has an invalid pending claim record; refusing input")
         if pending_day is not None:
@@ -1068,14 +1050,14 @@ class DBOGRunner:
                     raise SlotHeld(
                         f"Slot {slot} has a pending claim with an invalid attempt time; refusing input"
                     ) from error
-                update_claim_state(
+                claim_state.update_claim_state(
                     slot, pending_day, verification="reconciled", claimed_utc=attempted_utc
                 )
                 self.log(
                     f"Slot {slot}: reconciled pending Day {pending_day}; the visible "
                     f"panel advanced to Day {day}"
                 )
-                saved_record = load_claim_state().get(str(slot), {})
+                saved_record = claim_state.load_claim_state().get(str(slot), {})
             else:
                 raise SlotHeld(
                     f"Slot {slot} has an unresolved pending Day {pending_day} claim and "
@@ -1133,7 +1115,7 @@ class DBOGRunner:
                     "claimed_day": live_claim[0], "claimed_utc": live_claim[1].isoformat(),
                 })
             if target_day is None:
-                target_record = load_claim_state().get(str(target), {})
+                target_record = claim_state.load_claim_state().get(str(target), {})
                 target_day, claimed_today = recorded_day_today(target_record)
                 if target in getattr(self, "slots", []) and not claimed_today:
                     target_day = None
@@ -1183,7 +1165,7 @@ class DBOGRunner:
         self.claimed_days_today[slot] = (day, datetime.now(timezone.utc))
         # Acceptance must survive any later receipt, state, or navigation failure.
         try:
-            update_claim_state(slot, day)
+            claim_state.update_claim_state(slot, day)
             receipt_screen = claim_screen
             global_locked, _ = self.detector.matches(receipt_screen, "global_reward_locked")
             read_rewards = None
@@ -1206,7 +1188,7 @@ class DBOGRunner:
                 result.status = "claimed_global_locked" if locked_by_text else "claimed_verified"
                 result.detail = f"Claim accepted. The reward popup read: {result.received_reward}."
             if result.verification != "unverified":
-                update_claim_state(
+                claim_state.update_claim_state(
                     slot, day, verification=result.verification, received_reward=result.received_reward
                 )
             receipt_path = self.save_receipt_region(receipt_screen, slot)
@@ -1790,109 +1772,6 @@ class DBOGRunner:
         return report
 
 
-def _load_claim_state_unlocked() -> dict[str, dict[str, object]]:
-    if not paths.CLAIM_STATE_PATH.exists():
-        return {}
-    try:
-        state = json.loads(paths.CLAIM_STATE_PATH.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        backup = paths.CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
-        paths.CLAIM_STATE_PATH.replace(backup)
-        raise RuntimeError(
-            f"Claim state was corrupt and was preserved as {backup.name}"
-        ) from error
-    if not isinstance(state, dict) or not all(
-        isinstance(key, str) and isinstance(record, dict)
-        for key, record in state.items()
-    ):
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        backup = paths.CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
-        paths.CLAIM_STATE_PATH.replace(backup)
-        raise RuntimeError(
-            f"Claim state had an invalid structure and was preserved as {backup.name}"
-        )
-    return state
-
-
-def load_claim_state() -> dict[str, dict[str, object]]:
-    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
-        return _load_claim_state_unlocked()
-
-
-def _write_claim_state_unlocked(state: dict[str, dict[str, object]]) -> None:
-    temporary = paths.CLAIM_STATE_PATH.with_name(
-        f".{paths.CLAIM_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        with temporary.open("w", encoding="utf-8", newline="\n") as state_file:
-            json.dump(state, state_file, indent=2)
-            state_file.write("\n")
-            state_file.flush()
-            os.fsync(state_file.fileno())
-        os.replace(temporary, paths.CLAIM_STATE_PATH)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def pending_claim_day(record: object) -> int | None:
-    if not isinstance(record, dict):
-        return None
-    pending = record.get("pending_claim")
-    if not isinstance(pending, dict):
-        return None
-    day = pending.get("day")
-    return day if type(day) is int and 1 <= day <= 14 else None
-
-
-def mark_pending_claim(slot: int, day: int) -> None:
-    """Atomically preserve evidence immediately before the irreversible click."""
-    if not 1 <= slot <= 12 or not 1 <= day <= 14:
-        raise ValueError("Pending claim slot/day is out of range")
-    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
-        state = _load_claim_state_unlocked()
-        record = dict(state.get(str(slot), {}))
-        record["pending_claim"] = {
-            "day": day,
-            "started_utc": datetime.now(timezone.utc).isoformat(),
-        }
-        state[str(slot)] = record
-        _write_claim_state_unlocked(state)
-
-
-def clear_pending_claim(slot: int) -> None:
-    """Remove only a provably unsent intent, preserving the prior claim record."""
-    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
-        state = _load_claim_state_unlocked()
-        record = state.get(str(slot), {})
-        if "pending_claim" in record:
-            record.pop("pending_claim")
-            _write_claim_state_unlocked(state)
-
-
-def update_claim_state(
-    slot: int,
-    day: int,
-    verification: str = "unverified",
-    received_reward: str | None = None,
-    claimed_utc: str | None = None,
-) -> None:
-    next_day = 1 if day == 14 else day + 1
-    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
-        state = _load_claim_state_unlocked()
-        state[str(slot)] = {
-            "claimed_day": day,
-            "expected_reward": DAILY_REWARDS[day],
-            "reward": DAILY_REWARDS[day],
-            "verification": verification,
-            "received_reward": received_reward,
-            "next_day": next_day,
-            "next_reward": DAILY_REWARDS[next_day],
-            "claimed_utc": claimed_utc or datetime.now(timezone.utc).isoformat(),
-        }
-        _write_claim_state_unlocked(state)
-
-
 def render_text_report(report: RunReport) -> str:
     lines = [
         f"{APP_NAME} DBOG Daily Claimer run report",
@@ -2122,7 +2001,7 @@ def main() -> int:
         if args.align and settings is not None:
             from xynclaim.settings import plan_sequence_claims
 
-            decision = plan_sequence_claims(settings, args.slots, load_claim_state())
+            decision = plan_sequence_claims(settings, args.slots, claim_state.load_claim_state())
             due_slots = list(decision.due_slots)
             if not due_slots:
                 console_log(

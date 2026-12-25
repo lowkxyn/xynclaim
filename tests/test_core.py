@@ -13,6 +13,7 @@ import pydirectinput
 from xynclaim import engine as claimer
 from xynclaim import (
     APP_NAME,
+    claim_state,
     errors,
     mouse_keyboard,
     paths,
@@ -133,7 +134,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(server_access.redact_secret("no secret here", ""), "no secret here")
 
     def test_daily_rewards_cover_all_14_days(self):
-        self.assertEqual(sorted(claimer.DAILY_REWARDS), list(range(1, 15)))
+        self.assertEqual(sorted(claim_state.DAILY_REWARDS), list(range(1, 15)))
 
     def test_replace_text_uses_layout_independent_unicode_input(self):
         focus_guard = mock.Mock()
@@ -194,7 +195,7 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
                 paths, "STATE_LOCK_PATH", lock_path
             ):
-                claimer.update_claim_state(2, 14)
+                claim_state.update_claim_state(2, 14)
                 state = json.loads(state_path.read_text(encoding="utf-8"))
 
             self.assertEqual(state["2"]["claimed_day"], 14)
@@ -210,7 +211,7 @@ class PersistenceTests(unittest.TestCase):
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaisesRegex(RuntimeError, "preserved"):
-                    claimer.load_claim_state()
+                    claim_state.load_claim_state()
 
             self.assertFalse(state_path.exists())
             self.assertEqual(len(list(root.glob("claim_state.corrupt_*.json"))), 1)
@@ -255,12 +256,12 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
-                claimer.update_claim_state(1, 14)
-                state = claimer.load_claim_state()
+                claim_state.update_claim_state(1, 14)
+                state = claim_state.load_claim_state()
 
             self.assertEqual(state["1"]["claimed_day"], 14)
             self.assertEqual(state["1"]["next_day"], 1)
-            self.assertEqual(state["1"]["next_reward"], claimer.DAILY_REWARDS[1])
+            self.assertEqual(state["1"]["next_reward"], claim_state.DAILY_REWARDS[1])
 
     def test_missing_claim_state_file_returns_empty_dict(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -268,7 +269,7 @@ class PersistenceTests(unittest.TestCase):
             with mock.patch.object(paths, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
-                self.assertEqual(claimer.load_claim_state(), {})
+                self.assertEqual(claim_state.load_claim_state(), {})
 
     def test_non_dict_claim_state_json_is_preserved_as_corrupt(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -279,7 +280,7 @@ class PersistenceTests(unittest.TestCase):
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaises(RuntimeError):
-                    claimer.load_claim_state()
+                    claim_state.load_claim_state()
             self.assertFalse(state_path.exists())
             self.assertEqual(len(list(root.glob("claim_state.corrupt_*.json"))), 1)
 
@@ -292,7 +293,7 @@ class PersistenceTests(unittest.TestCase):
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaisesRegex(RuntimeError, "corrupt"):
-                    claimer.load_claim_state()
+                    claim_state.load_claim_state()
 
             quarantined = list(root.glob("claim_state.corrupt_*.json"))
             self.assertFalse(state_path.exists())
@@ -316,7 +317,7 @@ class PersistenceTests(unittest.TestCase):
                     seconds=1.0,
                     reward="+200 Mastery Points",
                     next_day=8,
-                    next_reward=claimer.DAILY_REWARDS[8],
+                    next_reward=claim_state.DAILY_REWARDS[8],
                     verification="unverified",
                     server_route="public_fallback",
                 )
@@ -596,8 +597,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.save_receipt_region = mock.MagicMock(return_value=Path("receipt_slot_01.png"))
         runner.return_to_main_menu = mock.MagicMock()
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ) as update_state, mock.patch(
             "time.sleep"
         ):
@@ -606,7 +607,7 @@ class ProcessSlotTests(unittest.TestCase):
         update_state.assert_called_once_with(1, 5)
         self.assertEqual(result.status, "claimed_unverified")
         self.assertEqual(result.verification, "unverified")
-        self.assertEqual(result.reward, claimer.DAILY_REWARDS[5])
+        self.assertEqual(result.reward, claim_state.DAILY_REWARDS[5])
         self.assertEqual(result.next_day, 6)
         self.assertIn("wasn't machine-verified", result.detail)
         runner.click_claim_button.assert_called_once_with(1, 5, mock.ANY)
@@ -627,8 +628,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.return_to_main_menu = mock.MagicMock(side_effect=TimeoutError("travel menu stayed open"))
         runner.detector.matches.return_value = (False, 0.0)
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ), mock.patch("time.sleep"), self.assertRaises(
             claimer.PostClaimNavigationFailed
         ) as context:
@@ -647,8 +648,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.read_receipt_rewards = mock.MagicMock(side_effect=errors.FocusLost("focus changed"))
         runner.screenshot = mock.MagicMock(side_effect=errors.FocusLost("focus changed"))
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ) as update_state, mock.patch("time.sleep"), self.assertRaises(claimer.PostClaimNavigationFailed) as caught:
             runner.process_slot(1)
 
@@ -667,7 +668,7 @@ class ProcessSlotTests(unittest.TestCase):
         runner.click_claim_button = mock.MagicMock()
 
         with mock.patch.object(
-            claimer, "load_claim_state", return_value={"1": {"next_day": 8}}
+            claim_state, "load_claim_state", return_value={"1": {"next_day": 8}}
         ), self.assertRaisesRegex(RuntimeError, "expected Day 8"):
             runner.process_slot(1)
 
@@ -681,7 +682,7 @@ class ProcessSlotTests(unittest.TestCase):
         runner.wait_for_daily_grace = mock.MagicMock(return_value=(False, None))
         runner.return_to_main_menu = mock.MagicMock(side_effect=TimeoutError("travel menu stayed open"))
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), self.assertRaises(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), self.assertRaises(
             claimer.PostClaimNavigationFailed
         ) as context:
             runner.process_slot(1)
@@ -701,13 +702,13 @@ class ProcessSlotTests(unittest.TestCase):
         runner.save_receipt_region = mock.MagicMock(return_value=Path("receipt_slot_01.png"))
         runner.return_to_main_menu = mock.MagicMock()
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ), mock.patch("time.sleep"):
             result = runner.process_slot(1)
 
         self.assertEqual(result.next_day, 1)
-        self.assertEqual(result.next_reward, claimer.DAILY_REWARDS[1])
+        self.assertEqual(result.next_reward, claim_state.DAILY_REWARDS[1])
 
     def test_global_reward_lock_is_classified_and_saved_as_received_reward(self):
         runner = bare_runner()
@@ -722,8 +723,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.return_to_main_menu = mock.MagicMock()
         runner.detector.matches.side_effect = lambda _screen, name: (name == "global_reward_locked", 0.95)
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ) as update_state, mock.patch(
             "time.sleep"
         ):
@@ -764,7 +765,7 @@ class ProcessSlotTests(unittest.TestCase):
         runner.wait_for_daily_grace = mock.MagicMock(return_value=(False, None))
         runner.return_to_main_menu = mock.MagicMock()
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}):
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}):
             result = runner.process_slot(1)
 
         private.assert_called_once_with(1)
@@ -797,8 +798,8 @@ class ProcessSlotTests(unittest.TestCase):
             }
         }
 
-        with mock.patch.object(claimer, "update_claim_state") as update_state, mock.patch.object(
-            claimer, "load_claim_state", return_value=saved_state
+        with mock.patch.object(claim_state, "update_claim_state") as update_state, mock.patch.object(
+            claim_state, "load_claim_state", return_value=saved_state
         ):
             result = runner.process_slot(1)
 
@@ -816,8 +817,8 @@ class ProcessSlotTests(unittest.TestCase):
         runner.wait_for_daily_grace = mock.MagicMock(return_value=(False, None))
         runner.return_to_main_menu = mock.MagicMock()
 
-        with mock.patch.object(claimer, "update_claim_state") as update_state, mock.patch.object(
-            claimer, "load_claim_state", return_value={}
+        with mock.patch.object(claim_state, "update_claim_state") as update_state, mock.patch.object(
+            claim_state, "load_claim_state", return_value={}
         ):
             result = runner.process_slot(1)
 
@@ -1438,8 +1439,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.save_receipt_region = mock.MagicMock(return_value=Path("receipt.png"))
         runner.return_to_main_menu = mock.MagicMock()
         with mock.patch.object(
-            claimer, "load_claim_state", return_value={"1": {"next_day": 8}}
-        ), mock.patch.object(claimer, "update_claim_state"), mock.patch.object(
+            claim_state, "load_claim_state", return_value={"1": {"next_day": 8}}
+        ), mock.patch.object(claim_state, "update_claim_state"), mock.patch.object(
             time, "sleep"
         ):
             result = runner.process_slot(1)
@@ -1458,7 +1459,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
                 runner.detect_claim_day = mock.MagicMock(return_value=3)
                 runner.click_claim_button = mock.MagicMock()
                 with mock.patch.object(
-                    claimer, "load_claim_state", return_value={"1": {"next_day": 8}}
+                    claim_state, "load_claim_state", return_value={"1": {"next_day": 8}}
                 ), self.assertRaises(errors.SlotHeld):
                     runner.process_slot(1)
                 runner.click_claim_button.assert_not_called()
@@ -1474,8 +1475,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
             with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
                 paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
-                claimer.mark_pending_claim(1, 5)
-                state = claimer.load_claim_state()
+                claim_state.mark_pending_claim(1, 5)
+                state = claim_state.load_claim_state()
 
             self.assertEqual(state["1"]["claimed_day"], 4)
             self.assertEqual(state["1"]["pending_claim"]["day"], 5)
@@ -1489,7 +1490,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.detect_claim_day = mock.MagicMock(return_value=5)
         runner.click_claim_button = mock.MagicMock()
         saved = {"1": {"next_day": 5, "pending_claim": {"day": 5}}}
-        with mock.patch.object(claimer, "load_claim_state", return_value=saved), self.assertRaises(
+        with mock.patch.object(claim_state, "load_claim_state", return_value=saved), self.assertRaises(
             errors.SlotHeld
         ):
             runner.process_slot(1)
@@ -1504,8 +1505,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.return_to_main_menu = mock.MagicMock()
         pending = {"1": {"pending_claim": {"day": 5}}}
         with mock.patch.object(
-            claimer, "load_claim_state", return_value=pending
-        ), mock.patch.object(claimer, "update_claim_state") as update_state:
+            claim_state, "load_claim_state", return_value=pending
+        ), mock.patch.object(claim_state, "update_claim_state") as update_state:
             with self.assertRaises(errors.SlotHeld):
                 runner.process_slot(1)
 
@@ -1573,8 +1574,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.click_claim_button = mock.MagicMock()
         runner.return_after_recorded_result = lambda res: res
 
-        with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+            claim_state, "update_claim_state"
         ) as update_state:
             result = runner.process_slot(2)
 
@@ -1599,7 +1600,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         result = runner.process_slot(3)
         self.assertEqual(result.status, "inspected")
         self.assertEqual(result.day, 5)
-        self.assertEqual(result.reward, claimer.DAILY_REWARDS[5])
+        self.assertEqual(result.reward, claim_state.DAILY_REWARDS[5])
         self.assertIn("inspected without claiming", result.detail)
         runner.click_claim_button.assert_not_called()
         runner.mark_pending_claim.assert_not_called()
@@ -1613,8 +1614,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner.return_after_recorded_result = lambda res: res
         pending = {"3": {"pending_claim": {"day": 5}}}
 
-        with mock.patch.object(claimer, "load_claim_state", return_value=pending), mock.patch.object(
-            claimer, "update_claim_state"
+        with mock.patch.object(claim_state, "load_claim_state", return_value=pending), mock.patch.object(
+            claim_state, "update_claim_state"
         ) as update_state:
             result = runner.process_slot(3)
 

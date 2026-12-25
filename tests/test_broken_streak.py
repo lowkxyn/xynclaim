@@ -6,7 +6,7 @@ import cv2
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, vision
+from xynclaim import claim_state, errors, vision
 
 
 def captured_panel(name='daily_panel_2026_claim_day1.png'):
@@ -67,7 +67,7 @@ def configured_runner(inspect_only):
 
 def test_broken_streak_is_inspected_as_day1_without_clicking():
     runner = configured_runner(True)
-    with mock.patch.object(claimer, 'load_claim_state', return_value={}):
+    with mock.patch.object(claim_state, 'load_claim_state', return_value={}):
         result = runner.process_slot(3)
     assert result.status == 'inspected' and result.day == 1
     runner.click_claim_button.assert_not_called()
@@ -77,7 +77,7 @@ def test_broken_streak_is_inspected_as_day1_without_clicking():
 
 def test_broken_streak_day_one_is_held_and_restore_is_never_clicked():
     runner = configured_runner(False)
-    with mock.patch.object(claimer, 'load_claim_state', return_value={}), mock.patch.object(claimer, 'update_claim_state') as update:
+    with mock.patch.object(claim_state, 'load_claim_state', return_value={}), mock.patch.object(claim_state, 'update_claim_state') as update:
         result = runner.process_slot(3)
     assert result.status == 'held' and result.day == 1
     runner.click_claim_button.assert_not_called()
@@ -107,7 +107,7 @@ def test_day_one_release_holds_every_later_day_without_clicks():
         runner.detector = mock.Mock()
         runner.detector.matches.return_value = (False, 0.0)
         runner.detect_claim_day = mock.Mock(return_value=day)
-        with mock.patch.object(claimer, 'load_claim_state', return_value={}):
+        with mock.patch.object(claim_state, 'load_claim_state', return_value={}):
             result = runner.process_slot(2)
         assert result.status == 'held' and result.day == day
         runner.click_claim_button.assert_not_called()

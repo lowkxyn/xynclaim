@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from xynclaim import engine, paths
+from xynclaim import claim_state, engine, paths
 from xynclaim import bridge
 from xynclaim.settings import default_settings, load_settings, save_settings
 
@@ -47,7 +47,7 @@ class WebviewAPITests(unittest.TestCase):
         modes = dict(default_settings().sequence_modes)
         modes[1] = "hold"
         scheduled = replace(default_settings(), sequence_modes=modes)
-        with mock.patch.object(bridge.engine, "load_claim_state", return_value={}), mock.patch.object(bridge, "load_settings", return_value=scheduled), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(bridge, "load_settings", return_value=scheduled), mock.patch.object(
             bridge.engine, "DBOGRunner", return_value=runner
         ) as runner_type:
             started = api.start_run({"access_mode": "shared", "server_code": "TOPSECRET", "slot_count": 2, "slots": [1, 2], "close_when_done": False, "public_fallback": False})
@@ -102,7 +102,7 @@ class WebviewAPITests(unittest.TestCase):
             return runner
 
         with mock.patch.object(api, "_settings", side_effect=settings), mock.patch.object(
-            engine, "load_claim_state", return_value={}
+            claim_state, "load_claim_state", return_value={}
         ), mock.patch.object(engine, "DBOGRunner", side_effect=construct) as constructor:
             starters = [threading.Thread(target=start) for _ in range(2)]
             try:
@@ -136,7 +136,7 @@ class WebviewAPITests(unittest.TestCase):
         report = engine.RunReport("test", "start", "finish", 65.0, "owner", "private", 1, [], [])
         runner = mock.MagicMock()
         runner.run.return_value = report
-        with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", return_value=runner
         ):
             api.start_run({"slot_count": 1, "slots": [1]})
@@ -155,7 +155,7 @@ class WebviewAPITests(unittest.TestCase):
             raise RuntimeError("failed after one slot")
 
         runner.run.side_effect = run
-        with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", return_value=runner
         ), mock.patch.object(api, "_safe_log"):
             api.start_run({"slot_count": 1, "slots": [1]})
@@ -173,7 +173,7 @@ class WebviewAPITests(unittest.TestCase):
             return default_settings()
 
         with mock.patch.object(api, "_settings", side_effect=settings), mock.patch.object(
-            engine, "load_claim_state", return_value={}
+            claim_state, "load_claim_state", return_value={}
         ), mock.patch.object(engine, "DBOGRunner") as runner:
             with self.assertRaisesRegex(RuntimeError, "closing"):
                 api.start_run({"slot_count": 1, "slots": [1]})
@@ -181,7 +181,7 @@ class WebviewAPITests(unittest.TestCase):
 
     def test_failed_status_survives_error_text_containing_launching(self):
         api = self.make_api()
-        with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", side_effect=RuntimeError("error launching Roblox")
         ), mock.patch.object(paths, "exclusive_file_lock"), mock.patch.object(Path, "open", mock.mock_open()):
             api.start_run({"slot_count": 1, "slots": [1]})
@@ -250,7 +250,7 @@ class WebviewAPITests(unittest.TestCase):
             release.wait(2)
             return second
 
-        with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", return_value=first
         ) as constructor:
             api.start_run({"slot_count": 2, "slots": [1]})
@@ -271,7 +271,7 @@ class WebviewAPITests(unittest.TestCase):
 
     def test_thread_start_failure_does_not_leave_a_running_timer(self):
         api = self.make_api()
-        with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
+        with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             threading.Thread, "start", side_effect=RuntimeError("can't start new thread")
         ):
             with self.assertRaisesRegex(RuntimeError, "can't start"):

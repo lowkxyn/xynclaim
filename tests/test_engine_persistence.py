@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths
+from xynclaim import claim_state, errors, paths
 from test_core import bare_runner
 from xynclaim.history import read_history
 
@@ -23,7 +23,7 @@ def pending_runner(day):
 
 
 def test_no_panel_is_not_evidence_of_pending_claim_acceptance(engine_files):
-    claimer.mark_pending_claim(1, 5)
+    claim_state.mark_pending_claim(1, 5)
     runner = pending_runner(5)
     runner.wait_for_daily_or_world.return_value = ("world", "world")
     runner.wait_for_daily_grace = mock.Mock(return_value=(False, None))
@@ -31,13 +31,13 @@ def test_no_panel_is_not_evidence_of_pending_claim_acceptance(engine_files):
     with pytest.raises(errors.SlotHeld, match="pending"):
         runner.process_slot(1)
 
-    assert claimer.pending_claim_day(claimer.load_claim_state()["1"]) == 5
+    assert claim_state.pending_claim_day(claim_state.load_claim_state()["1"]) == 5
     runner.click_claim_button.assert_not_called()
 
 
 def test_broken_day_one_is_not_evidence_of_pending_day_fourteen_acceptance(engine_files):
-    claimer.update_claim_state(1, 13)
-    claimer.mark_pending_claim(1, 14)
+    claim_state.update_claim_state(1, 13)
+    claim_state.mark_pending_claim(1, 14)
     runner = pending_runner(1)
     runner.min_claim_day = 2
     runner.detector.matches.side_effect = lambda _frame, name: (name == "restore_streak", 0.9)
@@ -45,8 +45,8 @@ def test_broken_day_one_is_not_evidence_of_pending_day_fourteen_acceptance(engin
     with pytest.raises(errors.SlotHeld, match="pending"):
         runner.process_slot(1)
 
-    saved = claimer.load_claim_state()["1"]
-    assert saved["claimed_day"] == 13 and claimer.pending_claim_day(saved) == 14
+    saved = claim_state.load_claim_state()["1"]
+    assert saved["claimed_day"] == 13 and claim_state.pending_claim_day(saved) == 14
     runner.click_claim_button.assert_not_called()
 
 
@@ -60,7 +60,7 @@ def test_healthy_advanced_panel_preserves_the_pending_attempt_time(engine_files)
 
     result = runner.process_slot(1)
 
-    saved = claimer.load_claim_state()["1"]
+    saved = claim_state.load_claim_state()["1"]
     assert result.status == "held" and saved["claimed_day"] == 5
     assert saved["claimed_utc"] == attempted
     assert saved["verification"] == "reconciled"
@@ -110,7 +110,7 @@ def test_completed_slot_is_durable_before_the_next_slot_can_crash(run_environmen
 
 
 def test_boolean_pending_day_is_not_a_valid_day():
-    assert claimer.pending_claim_day({"pending_claim": {"day": True}}) is None
+    assert claim_state.pending_claim_day({"pending_claim": {"day": True}}) is None
 
 
 @pytest.mark.parametrize("pending, visible_day", [({"day": True}, 2), ({"day": 5}, 6), ("invalid", 6)])
@@ -130,7 +130,7 @@ def test_maximum_day_hold_preserves_public_fallback_route(monkeypatch):
     runner.max_claim_day = 1
     runner.open_private_slot.side_effect = errors.JoinCodeRejected()
     runner.open_public_fallback = mock.Mock()
-    monkeypatch.setattr(claimer, "load_claim_state", mock.Mock(return_value={}))
+    monkeypatch.setattr(claim_state, "load_claim_state", mock.Mock(return_value={}))
 
     result = runner.process_slot(1)
 

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import claim_state, errors
 from xynclaim import summary
 from xynclaim import ocr as reward_reader
 from test_core import bare_runner
@@ -141,8 +141,8 @@ def claim_runner(read_result):
 
 
 def run_claim(runner):
-    with mock.patch.object(claimer, "load_claim_state", return_value={}), mock.patch.object(
-        claimer, "update_claim_state"
+    with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
+        claim_state, "update_claim_state"
     ) as update_state, mock.patch("time.sleep"):
         return runner.process_slot(1), update_state
 
