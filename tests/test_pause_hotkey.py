@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, roblox_window
 from xynclaim.bridge import XynClaimAPI
 
 ROBLOX = 100
@@ -28,7 +28,7 @@ class FakeClock:
 
 def focus_runner(foreground, armed=True, stop_event=None):
     runner = object.__new__(claimer.DBOGRunner)
-    runner.geometry = claimer.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
+    runner.geometry = roblox_window.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     runner.stop_event = stop_event or threading.Event()
     runner.logs = []
     runner.log = runner.logs.append
@@ -43,7 +43,7 @@ def run_guard(runner, user32, clock, focus_result=True):
     with mock.patch.object(ctypes, "windll") as windll, mock.patch.object(
         time, "monotonic", clock.monotonic
     ), mock.patch.object(time, "sleep", clock.sleep), mock.patch.object(
-        claimer, "focus_roblox", return_value=focus_result
+        roblox_window, "focus_roblox", return_value=focus_result
     ) as focus:
         windll.user32 = user32
         runner.focus_calls = focus
@@ -134,12 +134,12 @@ def test_hotkey_during_a_run_stops_it(api):
 
 def click_input(make_guard):
     direct = claimer.DirectInput.__new__(claimer.DirectInput)
-    direct.geometry = claimer.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
+    direct.geometry = roblox_window.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     direct._aim = mock.MagicMock()
     direct._send_mouse_events = mock.MagicMock()
     with mock.patch.object(ctypes, "windll"), mock.patch.object(
-        claimer, "focus_roblox", return_value=True
-    ), mock.patch.object(claimer, "_client_geometry", return_value=direct.geometry), mock.patch.object(
+        roblox_window, "focus_roblox", return_value=True
+    ), mock.patch.object(roblox_window, "client_geometry", return_value=direct.geometry), mock.patch.object(
         time, "sleep"
     ):
         direct.click(500, 400, make_guard(direct))

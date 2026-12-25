@@ -22,7 +22,7 @@ import mss
 import numpy as np
 import pydirectinput
 
-from xynclaim import APP_NAME, APP_VERSION, ocr, paths, server_access
+from xynclaim import APP_NAME, APP_VERSION, ocr, paths, roblox_window, server_access
 from xynclaim.errors import (
     FocusLost,
     JoinCodeRejected,
@@ -31,12 +31,16 @@ from xynclaim.errors import (
     SlotUnavailable,
     UnsafeGameState,
 )
+from xynclaim.roblox_window import (
+    GAME_URI,
+    ROBLOX_PROCESS,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    RobloxGeometry,
+)
 
 
 GRAPHICS_BARS = 10
-GAME_URI = "roblox://placeId=4195834406"
-SCREEN_WIDTH = 1920
-SCREEN_HEIGHT = 1080
 MAX_DIAGNOSTICS = 10
 MAX_RECEIPTS = 30
 # The "Daily reward" toast sits top-centre, above the still-open daily panel.
@@ -69,38 +73,6 @@ WORLD_TIMEOUT = 90.0
 DAILY_GRACE_SECONDS = 10.0
 DAILY_SETTLE_STABLE_SAMPLES = 3
 DAILY_SETTLE_MIN_DWELL = 0.6
-
-
-def _configure_winapi() -> None:
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    try:
-        # Per-monitor DPI awareness keeps client geometry, capture, and SendInput
-        # in the same physical-pixel coordinate space.
-        dpi_result = ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        if dpi_result not in (0, -2147024891):  # S_OK or already configured
-            raise RuntimeError(f"Windows rejected per-monitor DPI awareness ({dpi_result})")
-    except AttributeError:
-        if not user32.SetProcessDPIAware():
-            raise RuntimeError("Windows couldn't enable DPI-aware coordinates")
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-    user32.MonitorFromWindow.restype = wintypes.HMONITOR
-    user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel32.CreateMutexW.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-    kernel32.GetPriorityClass.argtypes = [wintypes.HANDLE]
-    kernel32.GetPriorityClass.restype = wintypes.DWORD
-    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-
-
-_configure_winapi()
 
 
 DAILY_REWARDS = {
@@ -195,368 +167,6 @@ def trim_history_file() -> None:
         os.replace(temporary, paths.HISTORY_PATH)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def find_roblox_executable() -> str | None:
-    try:
-        import winreg
-
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, r"Software\Classes\roblox\shell\open\command"
-        ) as key:
-            val, _ = winreg.QueryValueEx(key, "")
-            val = val.strip()
-            if val.startswith('"'):
-                end = val.find('"', 1)
-                if end != -1:
-                    return val[1:end]
-            return val.split()[0]
-    except Exception:
-        pass
-    local_appdata = os.environ.get("LOCALAPPDATA", "")
-    if local_appdata:
-        candidates = list(
-            Path(local_appdata).glob("Roblox/Versions/*/RobloxPlayerBeta.exe")
-        )
-        if candidates:
-            return str(candidates[-1])
-    return None
-
-
-class _STARTUPINFOW(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("lpReserved", wintypes.LPWSTR),
-        ("lpDesktop", wintypes.LPWSTR),
-        ("lpTitle", wintypes.LPWSTR),
-        ("dwX", wintypes.DWORD),
-        ("dwY", wintypes.DWORD),
-        ("dwXSize", wintypes.DWORD),
-        ("dwYSize", wintypes.DWORD),
-        ("dwXCountChars", wintypes.DWORD),
-        ("dwYCountChars", wintypes.DWORD),
-        ("dwFillAttribute", wintypes.DWORD),
-        ("dwFlags", wintypes.DWORD),
-        ("wShowWindow", wintypes.WORD),
-        ("cbReserved2", wintypes.WORD),
-        ("lpReserved2", ctypes.c_char_p),
-        ("hStdInput", wintypes.HANDLE),
-        ("hStdOutput", wintypes.HANDLE),
-        ("hStdError", wintypes.HANDLE),
-    ]
-
-
-class _PROCESS_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("hProcess", wintypes.HANDLE),
-        ("hThread", wintypes.HANDLE),
-        ("dwProcessId", wintypes.DWORD),
-        ("dwThreadId", wintypes.DWORD),
-    ]
-
-
-def launch_roblox_on_default_desktop(game_uri: str = GAME_URI) -> bool:
-    ensure_default_desktop()
-    exe = find_roblox_executable()
-    if exe and os.path.exists(exe):
-        cmd = f'"{exe}" {game_uri}'
-        si = _STARTUPINFOW()
-        si.cb = ctypes.sizeof(_STARTUPINFOW)
-        si.lpDesktop = "WinSta0\\Default"
-        pi = _PROCESS_INFORMATION()
-        res = ctypes.windll.kernel32.CreateProcessW(
-            None,
-            cmd,
-            None,
-            None,
-            False,
-            0,
-            None,
-            None,
-            ctypes.byref(si),
-            ctypes.byref(pi),
-        )
-        if res:
-            ctypes.windll.kernel32.CloseHandle(pi.hThread)
-            ctypes.windll.kernel32.CloseHandle(pi.hProcess)
-            return True
-    try:
-        os.startfile(game_uri)
-        return True
-    except Exception:
-        return False
-
-
-ROBLOX_PROCESS = "robloxplayerbeta.exe"
-
-
-@dataclass(frozen=True)
-class RobloxGeometry:
-    hwnd: int
-    left: int
-    top: int
-    width: int
-    height: int
-
-
-def _client_geometry(hwnd: int) -> RobloxGeometry | None:
-    client = wintypes.RECT()
-    origin = wintypes.POINT(0, 0)
-    user32 = ctypes.windll.user32
-    if not user32.GetClientRect(hwnd, ctypes.byref(client)):
-        return None
-    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
-        return None
-    width = client.right - client.left
-    height = client.bottom - client.top
-    if width < 640 or height < 480:
-        return None
-    return RobloxGeometry(hwnd, origin.x, origin.y, width, height)
-
-
-def wait_for_stable_geometry(
-    hwnd: int, timeout: float = 30.0, stable_for: float = 2.0,
-    cancel_check: Callable[[], None] | None = None,
-) -> RobloxGeometry:
-    """Wait through Roblox's launch window replacement and resize animation."""
-    deadline = time.monotonic() + timeout
-    last_bounds: tuple[int, int, int, int, int] | None = None
-    stable_since = time.monotonic()
-    latest: RobloxGeometry | None = None
-    while time.monotonic() < deadline:
-        if cancel_check is not None:
-            cancel_check()
-        latest = _client_geometry(hwnd)
-        if latest is None:
-            replacement = find_roblox_window()
-            if replacement is not None:
-                hwnd = replacement.hwnd
-                latest = replacement
-            else:
-                last_bounds = None
-                stable_since = time.monotonic()
-                time.sleep(0.2)
-                continue
-        bounds = (latest.hwnd, latest.left, latest.top, latest.width, latest.height)
-        if bounds != last_bounds:
-            last_bounds = bounds
-            stable_since = time.monotonic()
-        elif time.monotonic() - stable_since >= stable_for:
-            return latest
-        time.sleep(0.2)
-    if latest is None:
-        raise RuntimeError("Roblox client area became unavailable")
-    raise RuntimeError("Roblox window size didn't stabilize after launch")
-
-
-def _process_image_name(hwnd: int) -> str:
-    pid = wintypes.DWORD()
-    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
-    handle = ctypes.windll.kernel32.OpenProcess(0x0400 | 0x0010, False, pid)
-    if not handle:
-        return ""
-    try:
-        name = ctypes.create_unicode_buffer(260)
-        size = wintypes.DWORD(260)
-        if not ctypes.windll.kernel32.QueryFullProcessImageNameW(
-            handle, 0, name, ctypes.byref(size)
-        ):
-            return ""
-        return name.value
-    finally:
-        ctypes.windll.kernel32.CloseHandle(handle)
-
-
-def foreground_process_name() -> str:
-    hwnd = ctypes.windll.user32.GetForegroundWindow()
-    return os.path.basename(_process_image_name(hwnd)) if hwnd else ""
-
-
-def process_name_at_screen_point(x: int, y: int) -> str:
-    user32 = ctypes.windll.user32
-    user32.WindowFromPoint.argtypes = [wintypes.POINT]
-    user32.WindowFromPoint.restype = wintypes.HWND
-    hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
-    return os.path.basename(_process_image_name(hwnd)) if hwnd else ""
-
-
-def roblox_focused() -> bool:
-    hwnd = ctypes.windll.user32.GetForegroundWindow()
-    if not hwnd:
-        return False
-    if os.path.basename(_process_image_name(hwnd)).lower() != ROBLOX_PROCESS:
-        return False
-    target_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")
-    if target_pid and target_pid.isdigit():
-        pid = wintypes.DWORD()
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        return int(pid.value) == int(target_pid)
-    target_hwnd = os.environ.get("XYNCLAIM_ROBLOX_HWND")
-    if target_hwnd and target_hwnd.isdigit():
-        return int(hwnd) == int(target_hwnd)
-    return True
-
-
-def _process_age_seconds(process_id: int) -> float | None:
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(0x1000, False, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        return None
-    try:
-        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
-        if not kernel32.GetProcessTimes(
-            handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
-        ):
-            return None
-        now = wintypes.FILETIME()
-        kernel32.GetSystemTimeAsFileTime(ctypes.byref(now))
-    finally:
-        kernel32.CloseHandle(handle)
-
-    def ticks(filetime: wintypes.FILETIME) -> int:
-        return (filetime.dwHighDateTime << 32) | filetime.dwLowDateTime
-
-    return (ticks(now) - ticks(created)) / 10_000_000
-
-
-def _roblox_pids_with_visible_windows() -> set[int]:
-    user32 = ctypes.windll.user32
-    pids: set[int] = set()
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-    def visit(hwnd: int, _lparam: int) -> bool:
-        if user32.IsWindowVisible(hwnd) and os.path.basename(_process_image_name(hwnd)).lower() == ROBLOX_PROCESS:
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            pids.add(int(pid.value))
-        return True
-
-    user32.EnumWindows(visit, 0)
-    return pids
-
-
-def stuck_roblox_pids(min_age_seconds: float = 20.0) -> list[int]:
-    """Roblox processes with no visible window that are old enough to have drawn one.
-
-    A Roblox someone is playing on (even minimized) or one that's still loading is
-    left alone, so a second account on the same PC never gets closed.
-    """
-    result = subprocess.run(
-        ["tasklist", "/FI", "IMAGENAME eq RobloxPlayerBeta.exe", "/FO", "CSV", "/NH"],
-        capture_output=True,
-        text=True,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        check=False,
-    )
-    pids = {
-        int(match.group(1))
-        for match in re.finditer(r'^"RobloxPlayerBeta\.exe","(\d+)"', result.stdout, re.IGNORECASE | re.MULTILINE)
-    }
-    windowed = _roblox_pids_with_visible_windows()
-    return sorted(
-        pid
-        for pid in pids - windowed
-        if (age := _process_age_seconds(pid)) is not None and age >= min_age_seconds
-    )
-
-
-def find_roblox_window(target_pid: int | None = None, target_hwnd: int | None = None) -> RobloxGeometry | None:
-    ensure_default_desktop()
-    if target_pid is None:
-        env_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")
-        if env_pid and env_pid.isdigit():
-            target_pid = int(env_pid)
-    if target_hwnd is None:
-        env_hwnd = os.environ.get("XYNCLAIM_ROBLOX_HWND")
-        if env_hwnd and env_hwnd.isdigit():
-            target_hwnd = int(env_hwnd)
-
-    candidates: list[RobloxGeometry] = []
-    user32 = ctypes.windll.user32
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-    def visit(hwnd: int, _lparam: int) -> bool:
-        if not user32.IsWindowVisible(hwnd):
-            return True
-        if target_hwnd is not None and int(hwnd) != int(target_hwnd):
-            return True
-        if os.path.basename(_process_image_name(hwnd)).lower() != ROBLOX_PROCESS:
-            return True
-        if target_pid is not None:
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if int(pid.value) != int(target_pid):
-                return True
-        geometry = _client_geometry(hwnd)
-        if geometry is not None:
-            candidates.append(geometry)
-        return True
-
-    user32.EnumWindows(visit, 0)
-    if len(candidates) > 1:
-        if target_pid is not None or target_hwnd is not None:
-            candidates.sort(key=lambda g: g.width * g.height, reverse=True)
-            return candidates[0]
-        raise RuntimeError(
-            "Multiple usable Roblox windows are open; close all but the DBOG client"
-        )
-    return candidates[0] if candidates else None
-
-
-def ensure_default_desktop() -> None:
-    try:
-        user32 = ctypes.windll.user32
-        hdesk = user32.OpenDesktopW("Default", 0, False, 0x01FF)
-        if hdesk:
-            user32.SetThreadDesktop(hdesk)
-    except Exception:
-        pass
-
-
-def focus_roblox(hwnd: int | None = None) -> bool:
-    """Bring Roblox to the front. Attaching to both the current foreground thread
-    and Roblox's thread allows Windows to reliably grant foreground activation."""
-    ensure_default_desktop()
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
-    geometry = _client_geometry(hwnd) if hwnd else find_roblox_window()
-    if geometry is None:
-        return False
-
-    hwnd = geometry.hwnd
-    fore_hwnd = user32.GetForegroundWindow()
-    if fore_hwnd == hwnd:
-        return True
-
-    user32.AllowSetForegroundWindow(0xFFFFFFFF)
-    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    fore_thread = user32.GetWindowThreadProcessId(fore_hwnd, None) if fore_hwnd else 0
-    target_thread = user32.GetWindowThreadProcessId(hwnd, None)
-    this_thread = kernel32.GetCurrentThreadId()
-
-    if fore_thread and fore_thread != this_thread:
-        user32.AttachThreadInput(this_thread, fore_thread, True)
-    if target_thread and target_thread != this_thread:
-        user32.AttachThreadInput(this_thread, target_thread, True)
-    try:
-        user32.keybd_event(0x12, 0, 0, 0)  # VK_MENU (Alt) down
-        user32.BringWindowToTop(hwnd)
-        user32.SetForegroundWindow(hwnd)
-        user32.keybd_event(0x12, 0, 2, 0)  # VK_MENU (Alt) up
-        user32.SetActiveWindow(hwnd)
-        user32.SetFocus(hwnd)
-    finally:
-        if fore_thread and fore_thread != this_thread:
-            user32.AttachThreadInput(this_thread, fore_thread, False)
-        if target_thread and target_thread != this_thread:
-            user32.AttachThreadInput(this_thread, target_thread, False)
-    deadline = time.monotonic() + 1.5
-    while time.monotonic() < deadline:
-        if user32.GetForegroundWindow() == hwnd:
-            return True
-        time.sleep(0.05)
-    return user32.GetForegroundWindow() == hwnd
 
 
 @dataclass
@@ -791,13 +401,13 @@ class DirectInput:
         if self.geometry is None:
             raise FocusLost("Roblox couldn't be focused for input")
         already_in_front = ctypes.windll.user32.GetForegroundWindow() == self.geometry.hwnd
-        if not focus_roblox(self.geometry.hwnd):
+        if not roblox_window.focus_roblox(self.geometry.hwnd):
             raise FocusLost("Roblox couldn't be focused for input")
         # A window that just came to the front drops the first click for a moment.
         time.sleep(0.1 if already_in_front else 0.4)
         for click_index in range(clicks):
             focus_guard()
-            if self.geometry is None or _client_geometry(self.geometry.hwnd) != self.geometry:
+            if self.geometry is None or roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
                 raise RuntimeError("Roblox client geometry changed before input")
 
             while True:
@@ -1153,14 +763,14 @@ def _prepare_exact_fullscreen(
     while time.monotonic() < deadline:
         focus_guard()
         time.sleep(0.15)
-        updated = _client_geometry(geometry.hwnd)
+        updated = roblox_window.client_geometry(geometry.hwnd)
         if (
             updated is not None
             and (updated.width, updated.height) == (SCREEN_WIDTH, SCREEN_HEIGHT)
             and _display_for_window(geometry.hwnd).device == target_display.device
         ):
             return updated
-    final = _client_geometry(geometry.hwnd)
+    final = roblox_window.client_geometry(geometry.hwnd)
     size = f"{final.width}x{final.height}" if final else "unavailable"
     raise RuntimeError(
         f"Roblox fullscreen ended at {size} or on the wrong display"
@@ -1190,17 +800,17 @@ def _leave_roblox_fullscreen(
 ) -> RobloxGeometry:
     for attempt in range(2):
         focus_guard()
-        if not focus_roblox(geometry.hwnd):
+        if not roblox_window.focus_roblox(geometry.hwnd):
             raise RuntimeError("Couldn't focus Roblox to leave fullscreen")
         controls.tap("f11", focus_guard)
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             focus_guard()
             time.sleep(0.15)
-            updated = _client_geometry(geometry.hwnd)
+            updated = roblox_window.client_geometry(geometry.hwnd)
             if updated and (updated.width < monitor_width or updated.height < monitor_height):
                 time.sleep(0.5)
-                return _client_geometry(geometry.hwnd) or updated
+                return roblox_window.client_geometry(geometry.hwnd) or updated
         if attempt == 0:
             continue
     raise RuntimeError("Roblox didn't leave fullscreen after F11")
@@ -1280,7 +890,7 @@ def _prepare_roblox_window_unchecked(
         while time.monotonic() < deadline:
             focus_guard()
             time.sleep(0.15)
-            updated = _client_geometry(geometry.hwnd)
+            updated = roblox_window.client_geometry(geometry.hwnd)
             if updated and (updated.width, updated.height) == (SCREEN_WIDTH, SCREEN_HEIGHT):
                 return updated, WindowRestore(was_fullscreen, original_rect)
         if updated is None:
@@ -1289,7 +899,7 @@ def _prepare_roblox_window_unchecked(
         outer_height += SCREEN_HEIGHT - updated.height
         if outer_width > target_display.work_width or outer_height > target_display.work_height:
             break
-    final = _client_geometry(geometry.hwnd)
+    final = roblox_window.client_geometry(geometry.hwnd)
     size = f"{final.width}x{final.height}" if final else "unavailable"
     raise RuntimeError(
         f"Roblox window sizing ended at {size} instead of {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
@@ -1327,7 +937,7 @@ def restore_roblox_window(
     focus_guard: Callable[[], None],
 ) -> None:
     x, y, width, height = restore.original_rect
-    current = _client_geometry(geometry.hwnd)
+    current = roblox_window.client_geometry(geometry.hwnd)
     if current is None:
         raise RuntimeError("Roblox geometry is unavailable during window restore")
     monitor = _monitor_info_for_window(geometry.hwnd)
@@ -1347,7 +957,7 @@ def restore_roblox_window(
         raise RuntimeError("Windows refused to restore the Roblox window bounds")
     time.sleep(0.5)
     if restore.was_fullscreen:
-        current = _client_geometry(geometry.hwnd)
+        current = roblox_window.client_geometry(geometry.hwnd)
         monitor = _monitor_info_for_window(geometry.hwnd)
         monitor_width = monitor.rcMonitor.right - monitor.rcMonitor.left
         monitor_height = monitor.rcMonitor.bottom - monitor.rcMonitor.top
@@ -1355,13 +965,13 @@ def restore_roblox_window(
             if (current.left, current.top, current.width, current.height) == restore.original_rect:
                 return
             raise RuntimeError("Roblox fullscreen bounds were not restored during cleanup")
-        if not focus_roblox(geometry.hwnd):
+        if not roblox_window.focus_roblox(geometry.hwnd):
             raise RuntimeError("Couldn't focus Roblox to restore fullscreen")
         controls.tap("f11", focus_guard)
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             time.sleep(0.15)
-            current = _client_geometry(geometry.hwnd)
+            current = roblox_window.client_geometry(geometry.hwnd)
             if (
                 current and current.width >= monitor_width and current.height >= monitor_height
                 and (current.left, current.top, current.width, current.height) == restore.original_rect
@@ -1370,7 +980,7 @@ def restore_roblox_window(
         raise RuntimeError("Roblox didn't return to fullscreen during cleanup")
     deadline = time.monotonic() + 3.0
     while time.monotonic() < deadline:
-        current = _client_geometry(geometry.hwnd)
+        current = roblox_window.client_geometry(geometry.hwnd)
         monitor = _monitor_info_for_window(geometry.hwnd)
         monitor_width = monitor.rcMonitor.right - monitor.rcMonitor.left
         monitor_height = monitor.rcMonitor.bottom - monitor.rcMonitor.top
@@ -1555,7 +1165,7 @@ class DBOGRunner:
         def click_guard() -> None:
             focus_guard()
             if self.geometry is not None:
-                target_process = process_name_at_screen_point(
+                target_process = roblox_window.process_name_at_screen_point(
                     self.geometry.left + x,
                     self.geometry.top + y,
                 )
@@ -1627,25 +1237,25 @@ class DBOGRunner:
             while self.clock() < deadline:
                 if cancel_check is not None:
                     cancel_check()
-                if focus_roblox(self.geometry.hwnd):
+                if roblox_window.focus_roblox(self.geometry.hwnd):
                     return
                 time.sleep(0.1)
         raise FocusLost(
-            f"Roblox lost focus (foreground window: {foreground_process_name() or 'unknown'})"
+            f"Roblox lost focus (foreground window: {roblox_window.foreground_process_name() or 'unknown'})"
         )
 
     def screenshot(self) -> np.ndarray:
         self.normal_input_guard()
         if self.roblox_handle and not self.process_running():
             raise RuntimeError("The attached Roblox process exited during the run")
-        if self.geometry is not None and _client_geometry(self.geometry.hwnd) != self.geometry:
+        if self.geometry is not None and roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
             raise RuntimeError("Roblox client geometry changed during the run")
         return self.capture.grab()
 
     def save_diagnostic(self, screen: np.ndarray, label: str) -> Path:
         """Save a local-only screenshot with identity and server-code areas redacted."""
         self.require_focus()
-        current_geometry = _client_geometry(self.geometry.hwnd) if self.geometry else None
+        current_geometry = roblox_window.client_geometry(self.geometry.hwnd) if self.geometry else None
         if current_geometry != self.geometry:
             raise RuntimeError("Roblox geometry changed; diagnostic capture was discarded")
         paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1843,7 +1453,7 @@ class DBOGRunner:
             if elapsed >= next_click:
                 # Non-fatal here: while the game is still coming up the foreground
                 # window flickers, so a skipped click just waits for the next poll.
-                if not roblox_focused():
+                if not roblox_window.roblox_focused():
                     return
                 if click_count == 0:
                     self.log("Pressing through DBOG's title screen")
@@ -2099,9 +1709,9 @@ class DBOGRunner:
             or not self.process_running()
         ):
             raise RuntimeError("shared-code field cleanup could not inspect Roblox")
-        if not focus_roblox(self.geometry.hwnd):
+        if not roblox_window.focus_roblox(self.geometry.hwnd):
             raise RuntimeError("shared-code field cleanup could not focus Roblox")
-        current = _client_geometry(self.geometry.hwnd)
+        current = roblox_window.client_geometry(self.geometry.hwnd)
         if current != self.geometry:
             raise RuntimeError("shared-code field cleanup found changed Roblox geometry")
         screen = self.capture.grab()
@@ -2516,22 +2126,22 @@ class DBOGRunner:
 
     def ensure_roblox_window(self) -> bool:
         self.check_stopped()
-        ensure_default_desktop()
+        roblox_window.ensure_default_desktop()
         deadline = self.clock() + 15.0
         while self.clock() < deadline:
             self.check_stopped()
-            geometry = find_roblox_window()
+            geometry = roblox_window.find_roblox_window()
             if geometry is not None:
                 self.log("Roblox is already running — attaching to it")
                 self.attach_roblox_process(geometry)
-                if focus_roblox(geometry.hwnd):
+                if roblox_window.focus_roblox(geometry.hwnd):
                     return True
             if not self.roblox_running():
                 break
             time.sleep(0.5)
 
         self.check_stopped()
-        if find_roblox_window() is not None:
+        if roblox_window.find_roblox_window() is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
         target_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")
         if self.roblox_running():
@@ -2545,7 +2155,7 @@ class DBOGRunner:
                     check=False,
                 )
             else:
-                for stuck_pid in stuck_roblox_pids():
+                for stuck_pid in roblox_window.stuck_roblox_pids():
                     self.log(f"Closing stuck Roblox process PID {stuck_pid} (no window) before launch")
                     subprocess.run(
                         ["taskkill", "/F", "/PID", str(stuck_pid)],
@@ -2557,17 +2167,17 @@ class DBOGRunner:
 
         self.log("Launching Dragon Generations directly")
         self.check_stopped()
-        launch_roblox_on_default_desktop(GAME_URI)
+        roblox_window.launch_roblox_on_default_desktop(GAME_URI)
         self.check_stopped()
-        launch_roblox_on_default_desktop(GAME_URI)
+        roblox_window.launch_roblox_on_default_desktop(GAME_URI)
 
         deadline = self.clock() + 75.0
         while self.clock() < deadline:
             self.check_stopped()
-            geometry = find_roblox_window()
+            geometry = roblox_window.find_roblox_window()
             if geometry is not None:
                 self.attach_roblox_process(geometry)
-                if focus_roblox(geometry.hwnd):
+                if roblox_window.focus_roblox(geometry.hwnd):
                     return False
             time.sleep(0.25)
         raise RuntimeError(
@@ -2688,7 +2298,7 @@ class DBOGRunner:
                     continue
                 record_result(SlotResult(pending_slot, "not_attempted", None, 0.0, detail=detail))
 
-        ensure_default_desktop()
+        roblox_window.ensure_default_desktop()
         started = self.clock()
         started_utc = datetime.now(timezone.utc)
         display_awake = False
@@ -2701,12 +2311,12 @@ class DBOGRunner:
             already_running = self.ensure_roblox_window()
             if self.geometry is None:
                 raise RuntimeError("Roblox window geometry is unavailable")
-            self.geometry = wait_for_stable_geometry(
+            self.geometry = roblox_window.wait_for_stable_geometry(
                 self.geometry.hwnd, cancel_check=self.check_stopped
             )
             self.attach_roblox_process(self.geometry)
             self.input.set_geometry(self.geometry)
-            if not focus_roblox(self.geometry.hwnd):
+            if not roblox_window.focus_roblox(self.geometry.hwnd):
                 raise RuntimeError("Couldn't focus Roblox before window setup")
             self.geometry, self._window_restore = prepare_roblox_window(
                 self.geometry,
@@ -2715,7 +2325,7 @@ class DBOGRunner:
                 getattr(self, "run_display", "current"),
                 rollback_guard=self.require_focus,
             )
-            self.geometry = wait_for_stable_geometry(
+            self.geometry = roblox_window.wait_for_stable_geometry(
                 self.geometry.hwnd, cancel_check=self.check_stopped
             )
             self.attach_roblox_process(self.geometry)
@@ -2724,7 +2334,7 @@ class DBOGRunner:
                     f"Roblox client must be {SCREEN_WIDTH}x{SCREEN_HEIGHT}, got "
                     f"{self.geometry.width}x{self.geometry.height}"
                 )
-            if not focus_roblox(self.geometry.hwnd):
+            if not roblox_window.focus_roblox(self.geometry.hwnd):
                 raise RuntimeError("Couldn't restore Roblox focus after window setup")
             self.input.set_geometry(self.geometry)
             self.capture = ScreenCapture(self.geometry)

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, roblox_window
 from test_core import bare_runner
 
 
@@ -17,10 +17,10 @@ REAL_WINDOW_PREPARE = claimer.prepare_roblox_window
 
 
 def test_diagnostic_redacts_the_new_private_code_field_without_mutating_the_capture(engine_files, monkeypatch):
-    geometry = claimer.RobloxGeometry(123, 0, 0, 1920, 1080)
+    geometry = roblox_window.RobloxGeometry(123, 0, 0, 1920, 1080)
     runner = bare_runner(geometry=geometry)
     runner.require_focus = mock.Mock()
-    monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=geometry))
+    monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=geometry))
     screen = np.full((1080, 1920, 3), 173, dtype=np.uint8)
 
     path = runner.save_diagnostic(screen, "join_rejected")
@@ -269,11 +269,11 @@ def test_prepare_menu_does_not_close_an_already_open_menu():
 def test_originally_windowed_client_exits_fullscreen_before_restoring_bounds(run_environment, monkeypatch, fake_clock):
     runner = run_environment()
     fullscreen = runner.geometry
-    windowed = claimer.RobloxGeometry(100, 108, 130, 1600, 900)
+    windowed = roblox_window.RobloxGeometry(100, 108, 130, 1600, 900)
     current = [fullscreen]
     monitor = SimpleNamespace(rcMonitor=SimpleNamespace(left=0, top=0, right=1920, bottom=1080))
     monkeypatch.setattr(claimer, "_monitor_info_for_window", mock.Mock(return_value=monitor))
-    monkeypatch.setattr(claimer, "_client_geometry", lambda _hwnd: current[0])
+    monkeypatch.setattr(roblox_window, "client_geometry", lambda _hwnd: current[0])
     controls = mock.Mock()
     controls.tap.side_effect = lambda *_args: current.__setitem__(0, windowed)
     user32 = ctypes.windll.user32
@@ -296,7 +296,7 @@ def test_already_restored_fullscreen_client_needs_no_toggle(run_environment, mon
     runner = run_environment()
     monitor = SimpleNamespace(rcMonitor=SimpleNamespace(left=0, top=0, right=1920, bottom=1080))
     monkeypatch.setattr(claimer, "_monitor_info_for_window", mock.Mock(return_value=monitor))
-    monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
     controls = mock.Mock()
 
     claimer.restore_roblox_window(
@@ -309,7 +309,7 @@ def test_already_restored_fullscreen_client_needs_no_toggle(run_environment, mon
 
 def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, monkeypatch, fake_clock):
     runner = run_environment()
-    current = [claimer.RobloxGeometry(100, 2560, 0, 1920, 1080)]
+    current = [roblox_window.RobloxGeometry(100, 2560, 0, 1920, 1080)]
     controls = mock.Mock()
 
     def monitor_info(_hwnd):
@@ -319,16 +319,16 @@ def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, 
     def toggle(*_args):
         monitor = monitor_info(100).rcMonitor
         if current[0].width == monitor.right - monitor.left:
-            current[0] = claimer.RobloxGeometry(100, monitor.left + 8, 30, 1600, 900)
+            current[0] = roblox_window.RobloxGeometry(100, monitor.left + 8, 30, 1600, 900)
         else:
-            current[0] = claimer.RobloxGeometry(100, monitor.left, 0, monitor.right - monitor.left, monitor.bottom)
+            current[0] = roblox_window.RobloxGeometry(100, monitor.left, 0, monitor.right - monitor.left, monitor.bottom)
 
     def set_bounds(_hwnd, _after, x, y, width, height, _flags):
-        current[0] = claimer.RobloxGeometry(100, x + 8, y + 30, width - 16, height - 38)
+        current[0] = roblox_window.RobloxGeometry(100, x + 8, y + 30, width - 16, height - 38)
         return True
 
     monkeypatch.setattr(claimer, "_monitor_info_for_window", monitor_info)
-    monkeypatch.setattr(claimer, "_client_geometry", lambda _hwnd: current[0])
+    monkeypatch.setattr(roblox_window, "client_geometry", lambda _hwnd: current[0])
     ctypes.windll.user32.SetWindowPos.side_effect = set_bounds
     controls.tap.side_effect = toggle
 
@@ -336,7 +336,7 @@ def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, 
         claimer.WindowRestore(True, (0, 0, 2560, 1440)), current[0], controls, runner.require_focus,
     )
 
-    assert current[0] == claimer.RobloxGeometry(100, 0, 0, 2560, 1440)
+    assert current[0] == roblox_window.RobloxGeometry(100, 0, 0, 2560, 1440)
     assert controls.tap.call_count == 2
 
 

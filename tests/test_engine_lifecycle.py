@@ -7,10 +7,10 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths
+from xynclaim import errors, paths, roblox_window
 
 
-REAL_GEOMETRY_WAIT = claimer.wait_for_stable_geometry
+REAL_GEOMETRY_WAIT = roblox_window.wait_for_stable_geometry
 
 
 def test_log_sink_failure_cannot_skip_cleanup(run_environment):
@@ -77,13 +77,13 @@ def test_audio_com_is_owned_on_each_run_thread_through_restoration(run_environme
 def test_visible_focus_denial_never_enters_ghost_recovery(run_environment, monkeypatch, fake_clock):
     runner = run_environment()
     runner.ensure_roblox_window = claimer.DBOGRunner.ensure_roblox_window.__get__(runner)
-    monkeypatch.setattr(claimer, "find_roblox_window", mock.Mock(return_value=runner.geometry))
-    monkeypatch.setattr(claimer, "focus_roblox", mock.Mock(return_value=False))
+    monkeypatch.setattr(roblox_window, "find_roblox_window", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=False))
     runner.roblox_running = mock.Mock(return_value=True)
     kill = mock.Mock()
     launch = mock.Mock()
     monkeypatch.setattr(subprocess, "run", kill)
-    monkeypatch.setattr(claimer, "launch_roblox_on_default_desktop", launch)
+    monkeypatch.setattr(roblox_window, "launch_roblox_on_default_desktop", launch)
 
     with pytest.raises((errors.FocusLost, RuntimeError)):
         runner.ensure_roblox_window()
@@ -97,12 +97,12 @@ def test_stopped_attachment_sends_no_recovery_actions(run_environment, monkeypat
     runner.ensure_roblox_window = claimer.DBOGRunner.ensure_roblox_window.__get__(runner)
     runner.stop_event.set()
     runner.roblox_running = mock.Mock(return_value=True)
-    monkeypatch.setattr(claimer, "find_roblox_window", mock.Mock(return_value=runner.geometry))
-    monkeypatch.setattr(claimer, "focus_roblox", mock.Mock(return_value=False))
+    monkeypatch.setattr(roblox_window, "find_roblox_window", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=False))
     kill = mock.Mock()
     launch = mock.Mock()
     monkeypatch.setattr(subprocess, "run", kill)
-    monkeypatch.setattr(claimer, "launch_roblox_on_default_desktop", launch)
+    monkeypatch.setattr(roblox_window, "launch_roblox_on_default_desktop", launch)
 
     with pytest.raises(errors.RunStopped):
         runner.ensure_roblox_window()
@@ -115,7 +115,7 @@ def test_stopped_geometry_poll_exits_before_window_changes(run_environment, monk
     runner = run_environment()
     runner.stop_event.set()
     geometry_reader = mock.Mock(return_value=runner.geometry)
-    monkeypatch.setattr(claimer, "_client_geometry", geometry_reader)
+    monkeypatch.setattr(roblox_window, "client_geometry", geometry_reader)
 
     with pytest.raises(errors.RunStopped):
         REAL_GEOMETRY_WAIT(runner.geometry.hwnd, cancel_check=runner.check_stopped)

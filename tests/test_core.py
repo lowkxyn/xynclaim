@@ -11,7 +11,7 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import APP_NAME, errors, paths, server_access
+from xynclaim import APP_NAME, errors, paths, roblox_window, server_access
 
 
 def bare_runner(**attrs):
@@ -405,7 +405,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
                 self.assertTrue(runner._shared_code_may_be_visible)
 
     def test_cleanup_clears_code_only_after_confirming_private_panel(self):
-        geometry = claimer.RobloxGeometry(123, 0, 0, 1920, 1080)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 1920, 1080)
         runner = bare_runner(
             access_mode="shared",
             server_code="TOPSECRET",
@@ -418,8 +418,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.require_focus = mock.MagicMock()
         runner.click = mock.MagicMock()
         runner.detector.matches.return_value = (True, 0.99)
-        with mock.patch.object(claimer, "focus_roblox", return_value=True), mock.patch.object(
-            claimer, "_client_geometry", return_value=geometry
+        with mock.patch.object(roblox_window, "focus_roblox", return_value=True), mock.patch.object(
+            roblox_window, "client_geometry", return_value=geometry
         ):
             runner.clear_visible_shared_code()
 
@@ -441,13 +441,13 @@ class JoinCodeRejectionTests(unittest.TestCase):
         self.assertIn("3-slot limit", str(context.exception))
 
     def test_click_refuses_a_point_obstructed_by_another_window(self):
-        geometry = claimer.RobloxGeometry(123, 10, 20, 1920, 1080)
+        geometry = roblox_window.RobloxGeometry(123, 10, 20, 1920, 1080)
         runner = bare_runner(geometry=geometry)
         runner.require_focus = mock.MagicMock()
         runner.input = mock.MagicMock()
 
         with mock.patch.object(
-            claimer, "process_name_at_screen_point", return_value="MorisMacroMaker.exe"
+            roblox_window, "process_name_at_screen_point", return_value="MorisMacroMaker.exe"
         ), self.assertRaises(errors.FocusLost) as context:
             runner.click(1520, 625)
 
@@ -455,13 +455,13 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.input.click.assert_not_called()
 
     def test_click_accepts_an_unobstructed_roblox_point(self):
-        geometry = claimer.RobloxGeometry(123, 10, 20, 1920, 1080)
+        geometry = roblox_window.RobloxGeometry(123, 10, 20, 1920, 1080)
         runner = bare_runner(geometry=geometry)
         runner.require_focus = mock.MagicMock()
         runner.input = mock.MagicMock()
 
         with mock.patch.object(
-            claimer, "process_name_at_screen_point", return_value="RobloxPlayerBeta.exe"
+            roblox_window, "process_name_at_screen_point", return_value="RobloxPlayerBeta.exe"
         ) as process_at_point:
             runner.click(1420, 625)
 
@@ -831,7 +831,7 @@ class AppendUnattemptedTests(unittest.TestCase):
 
 class RunnerStateRoutingTests(unittest.TestCase):
     def test_slot_unavailable_is_recorded_and_the_next_slot_continues(self):
-        geometry = claimer.RobloxGeometry(hwnd=100, left=0, top=0, width=1920, height=1080)
+        geometry = roblox_window.RobloxGeometry(hwnd=100, left=0, top=0, width=1920, height=1080)
         runner = bare_runner(
             slots=[1, 2],
             geometry=geometry,
@@ -858,8 +858,8 @@ class RunnerStateRoutingTests(unittest.TestCase):
 
         with mock.patch.object(claimer, "keep_display_awake"), mock.patch.object(
             claimer, "release_display_awake"
-        ), mock.patch.object(claimer, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
-            claimer, "focus_roblox", return_value=True
+        ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
+            roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(claimer, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             claimer, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
@@ -869,7 +869,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         self.assertEqual(runner.process_slot.call_count, 2)
 
     def test_post_claim_navigation_failure_preserves_result_and_stops_later_slots(self):
-        geometry = claimer.RobloxGeometry(hwnd=100, left=0, top=0, width=1920, height=1080)
+        geometry = roblox_window.RobloxGeometry(hwnd=100, left=0, top=0, width=1920, height=1080)
         preserved = claimer.SlotResult(slot=1, status="claimed_unverified", day=5, seconds=1.0)
         runner = bare_runner(
             slots=[1, 2],
@@ -896,8 +896,8 @@ class RunnerStateRoutingTests(unittest.TestCase):
 
         with mock.patch.object(claimer, "keep_display_awake"), mock.patch.object(
             claimer, "release_display_awake"
-        ), mock.patch.object(claimer, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
-            claimer, "focus_roblox", return_value=True
+        ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
+            roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(claimer, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             claimer, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
@@ -945,7 +945,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
         with mock.patch.object(time, "monotonic", return_value=0.0), mock.patch.object(
-            claimer, "roblox_focused", return_value=True
+            roblox_window, "roblox_focused", return_value=True
         ):
             runner.wait_for_main_menu(5.0)
 
@@ -963,7 +963,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
         with mock.patch.object(time, "monotonic", return_value=0.0), mock.patch.object(
-            claimer, "roblox_focused", return_value=False
+            roblox_window, "roblox_focused", return_value=False
         ):
             runner.wait_for_main_menu(5.0)
 
@@ -1057,15 +1057,15 @@ class SafeNavigationTests(unittest.TestCase):
 
 class WindowLifecycleTests(unittest.TestCase):
     def test_wait_for_stable_geometry_follows_a_replaced_launch_hwnd(self):
-        replacement = claimer.RobloxGeometry(hwnd=222, left=10, top=20, width=1920, height=1080)
+        replacement = roblox_window.RobloxGeometry(hwnd=222, left=10, top=20, width=1920, height=1080)
         with mock.patch.object(
-            claimer, "_client_geometry", side_effect=[None, replacement]
+            roblox_window, "client_geometry", side_effect=[None, replacement]
         ) as client_geometry, mock.patch.object(
-            claimer, "find_roblox_window", return_value=replacement
+            roblox_window, "find_roblox_window", return_value=replacement
         ) as find_window, mock.patch.object(time, "monotonic", return_value=0), mock.patch.object(
             time, "sleep"
         ):
-            stable = claimer.wait_for_stable_geometry(111, timeout=1.0, stable_for=0.0)
+            stable = roblox_window.wait_for_stable_geometry(111, timeout=1.0, stable_for=0.0)
 
         self.assertEqual(stable, replacement)
         self.assertEqual(client_geometry.call_args_list, [mock.call(111), mock.call(222)])
@@ -1096,7 +1096,7 @@ class WindowLifecycleTests(unittest.TestCase):
 
 class DirectInputClickTests(unittest.TestCase):
     def test_click_uses_raw_virtual_desktop_sendinput(self):
-        geometry = claimer.RobloxGeometry(hwnd=123, left=-1920, top=0, width=1920, height=1080)
+        geometry = roblox_window.RobloxGeometry(hwnd=123, left=-1920, top=0, width=1920, height=1080)
         direct_input = claimer.DirectInput(geometry)
         direct_input.user32 = mock.MagicMock()
         direct_input.user32.GetSystemMetrics.side_effect = {
@@ -1109,8 +1109,8 @@ class DirectInputClickTests(unittest.TestCase):
         direct_input.user32.SendInput.side_effect = lambda count, _events, _size: count
         focus_guard = mock.MagicMock()
 
-        with mock.patch.object(claimer, "focus_roblox", return_value=True), mock.patch.object(
-            claimer, "_client_geometry", return_value=geometry
+        with mock.patch.object(roblox_window, "focus_roblox", return_value=True), mock.patch.object(
+            roblox_window, "client_geometry", return_value=geometry
         ), mock.patch.object(pydirectinput, "click") as legacy_click, mock.patch(
             "time.sleep"
         ):
@@ -1122,7 +1122,7 @@ class DirectInputClickTests(unittest.TestCase):
         self.assertEqual(focus_guard.call_count, 4)
 
     def test_click_rejects_partial_sendinput(self):
-        geometry = claimer.RobloxGeometry(hwnd=123, left=0, top=0, width=1920, height=1080)
+        geometry = roblox_window.RobloxGeometry(hwnd=123, left=0, top=0, width=1920, height=1080)
         direct_input = claimer.DirectInput(geometry)
         direct_input.user32 = mock.MagicMock()
         direct_input.user32.GetSystemMetrics.side_effect = {
@@ -1134,8 +1134,8 @@ class DirectInputClickTests(unittest.TestCase):
         direct_input.user32.SetCursorPos.return_value = True
         direct_input.user32.SendInput.side_effect = [1, 1, 1, 1, 1]
 
-        with mock.patch.object(claimer, "focus_roblox", return_value=True), mock.patch.object(
-            claimer, "_client_geometry", return_value=geometry
+        with mock.patch.object(roblox_window, "focus_roblox", return_value=True), mock.patch.object(
+            roblox_window, "client_geometry", return_value=geometry
         ), mock.patch("time.sleep"), self.assertRaisesRegex(
             RuntimeError, "accepted only 1/2"
         ):
@@ -1212,7 +1212,7 @@ class RunEnvironmentTests(unittest.TestCase):
 
 class WindowPreparationRollbackTests(unittest.TestCase):
     def test_partial_window_setup_failure_rolls_back_before_propagating(self):
-        geometry = claimer.RobloxGeometry(123, 0, 0, 2560, 1600)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 2560, 1600)
         restore = claimer.WindowRestore(True, (0, 0, 2560, 1600))
         controls = mock.Mock()
         focus_guard = mock.Mock()
@@ -1229,7 +1229,7 @@ class WindowPreparationRollbackTests(unittest.TestCase):
         rollback.assert_called_once_with(restore, geometry, controls, focus_guard)
 
     def test_partial_setup_reports_when_rollback_also_fails(self):
-        geometry = claimer.RobloxGeometry(123, 0, 0, 2560, 1600)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 2560, 1600)
         restore = claimer.WindowRestore(True, (0, 0, 2560, 1600))
         with mock.patch.object(
             claimer, "_window_restore_snapshot", return_value=restore
@@ -1254,21 +1254,21 @@ class FinalAuditRegressionTests(unittest.TestCase):
             callback(101, 0) and callback(202, 0)
         )
         geometries = {
-            101: claimer.RobloxGeometry(101, 0, 0, 1920, 1080),
-            202: claimer.RobloxGeometry(202, -1920, 0, 1920, 1080),
+            101: roblox_window.RobloxGeometry(101, 0, 0, 1920, 1080),
+            202: roblox_window.RobloxGeometry(202, -1920, 0, 1920, 1080),
         }
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
-            claimer, "_process_image_name", return_value="RobloxPlayerBeta.exe"
-        ), mock.patch.object(claimer, "_client_geometry", side_effect=geometries.get):
+            roblox_window, "_process_image_name", return_value="RobloxPlayerBeta.exe"
+        ), mock.patch.object(roblox_window, "client_geometry", side_effect=geometries.get):
             with self.assertRaisesRegex(RuntimeError, "Multiple usable Roblox windows"):
-                claimer.find_roblox_window()
+                roblox_window.find_roblox_window()
 
     def test_exact_display_fullscreen_fallback_supports_negative_origin(self):
-        geometry = claimer.RobloxGeometry(123, 0, 0, 1800, 1000)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 1800, 1000)
         target = claimer.DisplayInfo(
             "secondary", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False
         )
-        exact = claimer.RobloxGeometry(123, -1920, 183, 1920, 1080)
+        exact = roblox_window.RobloxGeometry(123, -1920, 183, 1920, 1080)
         user32 = mock.MagicMock()
         user32.GetWindowRect.side_effect = lambda _hwnd, pointer: (
             setattr(pointer._obj, "left", 0),
@@ -1281,7 +1281,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         controls = mock.MagicMock()
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "_display_for_window", return_value=target
-        ), mock.patch.object(claimer, "_client_geometry", return_value=exact), mock.patch.object(
+        ), mock.patch.object(roblox_window, "client_geometry", return_value=exact), mock.patch.object(
             time, "sleep"
         ), mock.patch.object(time, "monotonic", return_value=0.0):
             result = claimer._prepare_exact_fullscreen(
@@ -1295,11 +1295,11 @@ class FinalAuditRegressionTests(unittest.TestCase):
         controls.tap.assert_called_once()
 
     def test_window_prepare_uses_fullscreen_when_frame_cannot_fit_exact_display(self):
-        geometry = claimer.RobloxGeometry(123, -1920, 183, 1800, 1000)
+        geometry = roblox_window.RobloxGeometry(123, -1920, 183, 1800, 1000)
         target = claimer.DisplayInfo(
             "secondary", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False
         )
-        exact = claimer.RobloxGeometry(123, -1920, 183, 1920, 1080)
+        exact = roblox_window.RobloxGeometry(123, -1920, 183, 1920, 1080)
         monitor = claimer._MONITORINFOEXW()
         monitor.rcMonitor.left = -1920
         monitor.rcMonitor.top = 183
@@ -1327,7 +1327,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         fallback.assert_called_once()
 
     def test_window_prepare_sizes_a_large_display_to_windowed_1080p(self):
-        geometry = claimer.RobloxGeometry(123, 0, 0, 1800, 1000)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 1800, 1000)
         target = claimer.DisplayInfo(
             "primary", 0, 0, 2560, 1600, 0, 0, 2560, 1560, True
         )
@@ -1347,12 +1347,12 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
         user32.GetWindowRect.side_effect = window_rect
         user32.SetWindowPos.return_value = True
-        updated = claimer.RobloxGeometry(123, 312, 220, 1920, 1080)
+        updated = roblox_window.RobloxGeometry(123, 312, 220, 1920, 1080)
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
             claimer, "resolve_run_display", return_value=target
         ), mock.patch.object(claimer, "_display_for_window", return_value=target), mock.patch.object(
             claimer, "_monitor_info_for_window", return_value=monitor
-        ), mock.patch.object(claimer, "_client_geometry", return_value=updated), mock.patch.object(
+        ), mock.patch.object(roblox_window, "client_geometry", return_value=updated), mock.patch.object(
             time, "monotonic", return_value=0.0
         ):
             result, restore = claimer._prepare_roblox_window_unchecked(

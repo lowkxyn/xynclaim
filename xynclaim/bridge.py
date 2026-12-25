@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from xynclaim import APP_NAME, APP_VERSION, engine, paths, server_access
+from xynclaim import APP_NAME, APP_VERSION, engine, paths, roblox_window, server_access
 from xynclaim import schedule
 from xynclaim import stats, window_icon
 from xynclaim.settings import (
@@ -294,7 +294,7 @@ class XynClaimAPI:
         if not hwnd or owner.value != os.getpid():
             return None
         displays = engine.list_displays()
-        roblox = engine.find_roblox_window()
+        roblox = roblox_window.find_roblox_window()
         if run_display == "current" and roblox is not None:
             target = engine._display_for_window(roblox.hwnd)
         elif run_display == "secondary":

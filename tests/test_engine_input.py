@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, roblox_window
 from test_core import bare_runner
 
 
@@ -63,8 +63,8 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
     controls = direct_input(runner.geometry)
     runner.input = controls
     runner.require_focus = mock.Mock()
-    monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=runner.geometry))
-    monkeypatch.setattr(claimer, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
+    monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
     flags = []
 
     def send(count, events, _size):
@@ -84,7 +84,7 @@ def test_cleanup_click_remains_available_after_stop(run_environment, monkeypatch
     runner = run_environment()
     runner.stop_event.set()
     runner.require_focus = mock.Mock()
-    monkeypatch.setattr(claimer, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
+    monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
     runner.click(*claimer.PRIVATE_CODE_FIELD, cleanup=True)
 
@@ -95,7 +95,7 @@ def test_cleanup_click_remains_available_after_stop(run_environment, monkeypatch
 def test_partial_button_packet_releases_the_button_without_pressing_again(run_environment, monkeypatch, fake_clock):
     runner = run_environment()
     controls = direct_input(runner.geometry)
-    monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
     flags = []
 
     def send(count, events, _size):
@@ -127,8 +127,8 @@ def test_real_input_boundary_controls_pending_intent_recovery(run_environment, m
     runner.require_focus = mock.Mock()
     controls = direct_input(runner.geometry)
     runner.input = controls
-    monkeypatch.setattr(claimer, "_client_geometry", mock.Mock(return_value=runner.geometry))
-    monkeypatch.setattr(claimer, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
+    monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
+    monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
     def send(count, _events, _size):
         return count - 1 if controls.user32.SendInput.call_count == failed_packet else count

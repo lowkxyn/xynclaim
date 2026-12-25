@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import paths
+from xynclaim import paths, roblox_window
 from test_core import bare_runner
 
 
@@ -32,16 +32,16 @@ def engine_files(tmp_path, monkeypatch):
 
 @pytest.fixture
 def run_environment(monkeypatch, engine_files):
-    geometry = claimer.RobloxGeometry(100, 0, 0, 1920, 1080)
+    geometry = roblox_window.RobloxGeometry(100, 0, 0, 1920, 1080)
     winapi = SimpleNamespace(user32=mock.Mock(), kernel32=mock.Mock())
     monkeypatch.setattr(ctypes, "windll", winapi)
-    monkeypatch.setattr(claimer, "ensure_default_desktop", mock.Mock())
+    monkeypatch.setattr(roblox_window, "ensure_default_desktop", mock.Mock())
     monkeypatch.setattr(claimer, "keep_display_awake", mock.Mock())
     monkeypatch.setattr(claimer, "release_display_awake", mock.Mock())
     monkeypatch.setattr(paths, "GRAPHICS_RESTORE_PATH", engine_files / "graphics_restore.json")
     monkeypatch.setattr(paths, "ROBLOX_SETTINGS_PATH", engine_files / "GlobalBasicSettings_13.xml")
-    monkeypatch.setattr(claimer, "wait_for_stable_geometry", mock.Mock(return_value=geometry))
-    monkeypatch.setattr(claimer, "focus_roblox", mock.Mock(return_value=True))
+    monkeypatch.setattr(roblox_window, "wait_for_stable_geometry", mock.Mock(return_value=geometry))
+    monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=True))
     monkeypatch.setattr(claimer, "prepare_roblox_window", mock.Mock(return_value=(geometry, None)))
     monkeypatch.setattr(claimer, "ScreenCapture", mock.Mock(side_effect=lambda _geometry: mock.Mock()))
     monkeypatch.setattr(claimer, "save_report", mock.Mock())

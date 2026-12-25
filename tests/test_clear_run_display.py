@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from xynclaim import engine
+from xynclaim import engine, roblox_window
 from xynclaim import bridge
 
 
@@ -44,7 +44,7 @@ class FakeUser32:
 def run_clear(monkeypatch, user32, displays, roblox=None, run_display="primary"):
     monkeypatch.setattr(bridge.ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
     monkeypatch.setattr(engine, "list_displays", lambda: displays)
-    monkeypatch.setattr(engine, "find_roblox_window", lambda: roblox)
+    monkeypatch.setattr(roblox_window, "find_roblox_window", lambda: roblox)
     api = bridge.XynClaimAPI(Path(tempfile.mkdtemp()) / "settings.json")
     return api._clear_run_display(run_display)
 
