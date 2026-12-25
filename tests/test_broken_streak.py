@@ -7,6 +7,7 @@ import pytest
 
 from xynclaim import engine as claimer
 from xynclaim import claim_state, daily_panel, errors, vision
+from test_core import bare_runner
 
 
 def captured_panel(name='daily_panel_2026_claim_day1.png'):
@@ -50,8 +51,7 @@ def test_unreadable_panel_refuses_to_guess_a_day():
 
 def configured_runner(inspect_only):
     frame = captured_panel()
-    runner = object.__new__(claimer.DBOGRunner)
-    runner.log = mock.Mock()
+    runner = bare_runner(log=mock.Mock())
     runner.open_private_slot = mock.Mock()
     runner.wait_for_daily_or_world = mock.Mock(return_value=('daily', frame))
     runner.tap = mock.Mock()

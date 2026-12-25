@@ -34,25 +34,40 @@ def bare_runner(**attrs):
     methods without VisualDetector needing real reference screenshots or
     any of run()'s Windows/game side effects."""
     runner = object.__new__(claimer.DBOGRunner)
-    runner.log = attrs.pop("log", lambda message: None)
-    runner.results = attrs.pop("results", [])
-    runner.slots = attrs.pop("slots", [])
-    runner.access_mode = attrs.pop("access_mode", "owner")
-    runner.server_code = attrs.pop("server_code", "")
-    runner.configured_slot_count = attrs.pop("configured_slot_count", 12)
-    runner.allow_public_fallback = attrs.pop("allow_public_fallback", False)
-    runner._shared_code_may_be_visible = attrs.pop(
-        "_shared_code_may_be_visible", False
-    )
-    runner.errors = attrs.pop("errors", [])
-    runner.stop_event = attrs.pop("stop_event", threading.Event())
-    runner.detector = attrs.pop("detector", mock.MagicMock())
-    runner.detector.matches.return_value = (False, 0.0)
-    runner.mark_pending_claim = attrs.pop("mark_pending_claim", mock.MagicMock())
-    runner.min_claim_day = attrs.pop("min_claim_day", 1)
-    runner.inspect_only = attrs.pop("inspect_only", False)
-    for key, value in attrs.items():
-        setattr(runner, key, value)
+    everything = dict(
+        log=lambda message: None,
+        stop_event=threading.Event(),
+        detector=mock.MagicMock(),
+        mark_pending_claim=mock.MagicMock(),
+        slots=[],
+        results=[],
+        errors=[],
+        access_mode="owner",
+        server_code="",
+        configured_slot_count=12,
+        allow_public_fallback=False,
+        run_display="current",
+        mute_roblox=False,
+        low_graphics=False,
+        low_cpu_priority=False,
+        inspect_only=False,
+        min_claim_day=1,
+        max_claim_day=14,
+        stop_on_focus_loss=False,
+        slot_mismatch_policies={},
+        sequence_align_targets={},
+        claimed_days_today={},
+        sync_day_one_seen=set(),
+        _window_restore=None,
+        _shared_code_may_be_visible=False,
+        _audio_restore=[],
+        _original_priority=None,
+        _focus_stop_armed=False,
+        _paused_seconds=0.0,
+    ) | attrs
+    everything["detector"].matches.return_value = (False, 0.0)
+    for name, value in everything.items():
+        setattr(runner, name, value)
     return runner
 
 

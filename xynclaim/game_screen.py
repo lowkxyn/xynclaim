@@ -28,7 +28,7 @@ class GameScreen:
 
     def clock(self) -> float:
         """Monotonic time minus time spent paused, so waits don't expire while paused."""
-        return time.monotonic() - getattr(self, "_paused_seconds", 0.0)
+        return time.monotonic() - self._paused_seconds
 
     def log(self, message: str) -> None:
         try:
@@ -89,7 +89,7 @@ class GameScreen:
         if self.geometry is not None:
             if ctypes.windll.user32.GetForegroundWindow() == self.geometry.hwnd:
                 return
-            if cancel_check is not None and getattr(self, "_focus_stop_armed", False):
+            if cancel_check is not None and self._focus_stop_armed:
                 raise FocusLost(
                     "You switched away from Roblox, so the run stopped. "
                     "Start it again when you're ready"

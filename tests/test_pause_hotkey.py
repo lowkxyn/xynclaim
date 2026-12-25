@@ -8,6 +8,7 @@ import pytest
 from xynclaim import engine as claimer
 from xynclaim import claim_state, errors, mouse_keyboard, reports, roblox_window
 from xynclaim.bridge import XynClaimAPI
+from test_core import bare_runner
 
 ROBLOX = 100
 OTHER_APP = 200
@@ -27,7 +28,7 @@ class FakeClock:
 
 
 def focus_runner(foreground, armed=True, stop_event=None):
-    runner = object.__new__(claimer.DBOGRunner)
+    runner = bare_runner()
     runner.geometry = roblox_window.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     runner.stop_event = stop_event or threading.Event()
     runner.logs = []
