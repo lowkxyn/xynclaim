@@ -437,7 +437,7 @@
 
   const runText = (run) => ({
     idle: "Ready",
-    waiting: "You're using Roblox, so today's run waits up to 2 hours",
+    waiting: "Waiting: Roblox is in use (2 hours at most)",
     finishing: "Finishing up…",
     starting: "Starting…",
     pausing: "Pausing…",
