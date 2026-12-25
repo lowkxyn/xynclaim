@@ -11,7 +11,7 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import APP_NAME, errors, paths
+from xynclaim import APP_NAME, errors, paths, server_access
 
 
 def bare_runner(**attrs):
@@ -43,21 +43,21 @@ def bare_runner(**attrs):
 
 class ValidationTests(unittest.TestCase):
     def test_shared_code_accepts_visible_ascii(self):
-        self.assertEqual(claimer.normalize_server_code("  AbC-123_!  "), "AbC-123_!")
+        self.assertEqual(server_access.normalize_server_code("  AbC-123_!  "), "AbC-123_!")
 
     def test_shared_code_rejects_empty_whitespace_and_non_ascii(self):
         for value in ("", "abc def", "abc\ndef", "cafÃ©"):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                claimer.normalize_server_code(value)
+                server_access.normalize_server_code(value)
 
     def test_shared_code_rejects_over_64_characters(self):
         with self.assertRaises(ValueError):
-            claimer.normalize_server_code("x" * 65)
+            server_access.normalize_server_code("x" * 65)
 
     def test_profile_cannot_contain_secret_or_control_characters(self):
         for value in ("Friend ABC123", "line\nbreak"):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                claimer.normalize_profile_name(value, "shared", "ABC123")
+                server_access.normalize_profile_name(value, "shared", "ABC123")
 
     def test_slot_parser_handles_ranges_and_rejects_invalid_values(self):
         self.assertEqual(claimer.parse_slots("1,3-5,3"), [1, 3, 4, 5])
@@ -85,42 +85,42 @@ class ValidationTests(unittest.TestCase):
             claimer.parse_slots("-1")
 
     def test_shared_code_boundary_length_accepted(self):
-        self.assertEqual(claimer.normalize_server_code("x" * 64), "x" * 64)
+        self.assertEqual(server_access.normalize_server_code("x" * 64), "x" * 64)
 
     def test_profile_name_defaults_by_access_mode(self):
         self.assertEqual(
-            claimer.normalize_profile_name("   ", "shared", "ABC123"),
+            server_access.normalize_profile_name("   ", "shared", "ABC123"),
             "Shared private server",
         )
-        self.assertEqual(claimer.normalize_profile_name("  ", "owner"), "My private server")
+        self.assertEqual(server_access.normalize_profile_name("  ", "owner"), "My private server")
 
     def test_profile_name_boundary_length_accepted(self):
         name = "x" * 40
-        self.assertEqual(claimer.normalize_profile_name(name, "owner"), name)
+        self.assertEqual(server_access.normalize_profile_name(name, "owner"), name)
 
     def test_profile_name_over_40_characters_rejected(self):
         with self.assertRaises(ValueError):
-            claimer.normalize_profile_name("x" * 41, "owner")
+            server_access.normalize_profile_name("x" * 41, "owner")
 
     def test_profile_name_rejects_unpaired_unicode_surrogates(self):
         with self.assertRaisesRegex(ValueError, "valid one-line text"):
-            claimer.normalize_profile_name("bad\ud800name", "owner")
+            server_access.normalize_profile_name("bad\ud800name", "owner")
 
     def test_profile_name_rejects_unicode_line_separators(self):
         for separator in ("\u0085", "\u2028", "\u2029"):
             with self.subTest(separator=repr(separator)), self.assertRaisesRegex(
                 ValueError, "valid one-line text"
             ):
-                claimer.normalize_profile_name(f"line{separator}break", "owner")
+                server_access.normalize_profile_name(f"line{separator}break", "owner")
 
     def test_redact_secret_replaces_only_the_secret(self):
         self.assertEqual(
-            claimer.redact_secret("join failed for code ABC123", "ABC123"),
+            server_access.redact_secret("join failed for code ABC123", "ABC123"),
             "join failed for code [REDACTED]",
         )
 
     def test_redact_secret_is_noop_with_empty_secret(self):
-        self.assertEqual(claimer.redact_secret("no secret here", ""), "no secret here")
+        self.assertEqual(server_access.redact_secret("no secret here", ""), "no secret here")
 
     def test_daily_rewards_cover_all_14_days(self):
         self.assertEqual(sorted(claimer.DAILY_REWARDS), list(range(1, 15)))

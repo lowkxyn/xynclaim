@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from xynclaim import APP_NAME, APP_VERSION, engine, paths
+from xynclaim import APP_NAME, APP_VERSION, engine, paths, server_access
 from xynclaim import schedule
 from xynclaim import stats, window_icon
 from xynclaim.settings import (
@@ -120,7 +120,7 @@ class XynClaimAPI:
             return updated
 
     def _safe_log(self, message: str, secret: str = "") -> None:
-        safe = engine.redact_secret(str(message), secret)
+        safe = server_access.redact_secret(str(message), secret)
         try:
             with paths.exclusive_file_lock(paths.REPORT_DIR / ".live_log.lock"):
                 with paths.LIVE_LOG_PATH.open("a", encoding="utf-8", newline="\n") as live_log:
@@ -389,8 +389,8 @@ class XynClaimAPI:
         public_fallback = _coerce_bool(config.get("public_fallback", False), "public_fallback")
         shared_code = ""
         if access_mode == "shared":
-            shared_code = engine.normalize_server_code(str(config.get("server_code", "")))
-        profile = engine.normalize_profile_name(
+            shared_code = server_access.normalize_server_code(str(config.get("server_code", "")))
+        profile = server_access.normalize_profile_name(
             str(config.get("server_profile", "")), access_mode, shared_code
         )
         settings = self._settings()
@@ -464,7 +464,7 @@ class XynClaimAPI:
                 except (OSError, ValueError) as error:
                     self._safe_log(f"Discord report failed — {error}")
             except Exception as error:
-                message = engine.redact_secret(f"{type(error).__name__}: {error}", shared_code)
+                message = server_access.redact_secret(f"{type(error).__name__}: {error}", shared_code)
                 with self._lock:
                     self._last_error = message
                     self._status = "failed"
@@ -517,7 +517,7 @@ class XynClaimAPI:
                 self._worker = None
                 self._started_at = None
                 self._status = "failed"
-                self._last_error = engine.redact_secret(str(error), shared_code)
+                self._last_error = server_access.redact_secret(str(error), shared_code)
                 raise
         return {
             "started": True,

@@ -22,7 +22,7 @@ import mss
 import numpy as np
 import pydirectinput
 
-from xynclaim import APP_NAME, APP_VERSION, ocr, paths
+from xynclaim import APP_NAME, APP_VERSION, ocr, paths, server_access
 from xynclaim.errors import (
     FocusLost,
     JoinCodeRejected,
@@ -170,36 +170,6 @@ ANCHORS = {
         "world.png", (158, 125, 330, 205), (130, 95, 360, 235), 0.55
     ),
 }
-
-
-def normalize_server_code(value: str) -> str:
-    """Validate without assuming DBOG's undocumented code alphabet."""
-    code = value.strip()
-    if not code:
-        raise ValueError("Enter the shared server code before starting")
-    if len(code) > 64:
-        raise ValueError("Shared server codes can't exceed 64 characters")
-    if not code.isascii() or any(character.isspace() for character in code):
-        raise ValueError("Shared server codes must use visible ASCII characters without spaces")
-    if not all(33 <= ord(character) <= 126 for character in code):
-        raise ValueError("Shared server code contains unsupported characters")
-    return code
-
-
-def normalize_profile_name(value: str, access_mode: str, server_code: str = "") -> str:
-    default = "Shared private server" if access_mode == "shared" else "My private server"
-    name = value.strip() or default
-    if len(name) > 40 or any(not character.isprintable() for character in name):
-        raise ValueError(
-            "Server label must be valid one-line text and no more than 40 characters"
-        )
-    if server_code and server_code.casefold() in name.casefold():
-        raise ValueError("Server label can't contain the private server code")
-    return name
-
-
-def redact_secret(value: str, secret: str) -> str:
-    return value.replace(secret, "[REDACTED]") if secret else value
 
 
 def prune_report_files(pattern: str, keep: int) -> None:
@@ -1448,8 +1418,8 @@ class DBOGRunner:
         if access_mode not in {"owner", "shared"}:
             raise ValueError("access_mode must be 'owner' or 'shared'")
         self.access_mode = access_mode
-        self.server_code = normalize_server_code(server_code) if access_mode == "shared" else ""
-        self.server_profile = normalize_profile_name(
+        self.server_code = server_access.normalize_server_code(server_code) if access_mode == "shared" else ""
+        self.server_profile = server_access.normalize_profile_name(
             server_profile, access_mode, self.server_code
         )
         if configured_slot_count < 1 or configured_slot_count > 12:
@@ -1513,9 +1483,9 @@ class DBOGRunner:
 
     def log(self, message: str) -> None:
         try:
-            self._log(redact_secret(message, self.server_code))
+            self._log(server_access.redact_secret(message, self.server_code))
         except Exception as error:
-            detail = redact_secret(
+            detail = server_access.redact_secret(
                 f"Log output failed: {type(error).__name__}: {error}", self.server_code
             )
             if detail not in self.errors:
@@ -1541,9 +1511,9 @@ class DBOGRunner:
 
     def make_report(self, started_utc: datetime, started: float) -> RunReport:
         if self.server_code:
-            self.errors = [redact_secret(error, self.server_code) for error in self.errors]
+            self.errors = [server_access.redact_secret(error, self.server_code) for error in self.errors]
             for result in self.results:
-                result.detail = redact_secret(result.detail, self.server_code)
+                result.detail = server_access.redact_secret(result.detail, self.server_code)
         return RunReport(
             app_version=APP_VERSION,
             started_utc=started_utc.isoformat(),
@@ -3343,7 +3313,7 @@ def main() -> int:
         access_mode = "owner"
         server_profile = "My private server"
         if args.shared_code_stdin:
-            server_code = normalize_server_code(sys.stdin.readline())
+            server_code = server_access.normalize_server_code(sys.stdin.readline())
             access_mode = "shared"
             server_profile = "Shared private server"
         run_display = "primary"
