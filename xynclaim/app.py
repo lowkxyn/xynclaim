@@ -27,9 +27,8 @@ def roblox_in_use() -> bool:
 def close_when_unused(api: XynClaimAPI) -> None:
     """Close a scheduled window some time after its run, or they pile up. Not if you clicked in it."""
     worker = api._worker
-    if worker is None:
-        return
-    worker.join()
+    if worker is not None:
+        worker.join()
     close_at = time.monotonic() + UNUSED_WINDOW_SECONDS
     while time.monotonic() < close_at:
         time.sleep(5)
@@ -52,7 +51,7 @@ def scheduled_start(api: XynClaimAPI) -> None:
         if roblox_in_use():
             if settings.schedule_roblox_busy == "skip":
                 api.report_missed_run("Automatic run skipped because Roblox was in use")
-                api.window_action("close")
+                close_when_unused(api)
                 return
             with api._lock:
                 if api._close_requested or (api._worker is not None and api._worker.is_alive()):
@@ -69,9 +68,10 @@ def scheduled_start(api: XynClaimAPI) -> None:
                         break
                 else:
                     api.report_missed_run("Automatic run given up because Roblox was in use for 2 hours")
-                    with api._lock:
-                        api._close_requested = True
-                    api.window_action("close")
+                    if not api._window_used:
+                        with api._lock:
+                            api._close_requested = True
+                        api.window_action("close")
                     return
             finally:
                 with api._lock:
@@ -85,10 +85,13 @@ def scheduled_start(api: XynClaimAPI) -> None:
         if not settings.schedule_enabled or settings.access_mode != "owner":
             api._safe_log("Scheduled run cancelled because saved preferences changed")
             return
-        api.start_run({"slot_count": settings.slot_count, "slots": list(settings.slots),
+        try:
+            api.start_run({"slot_count": settings.slot_count, "slots": list(settings.slots),
                        "access_mode": "owner", "close_when_done": settings.close_when_done,
                        "public_fallback": settings.public_fallback,
                        "scheduled_day1": settings.schedule_day1})
+        except ValueError as error:  # no slot is due
+            api.report_missed_run(f"Automatic run not started: {error}")
         close_when_unused(api)
     except (OSError, RuntimeError, ValueError) as error:
         api._safe_log(f"Scheduled run could not start: {error}")

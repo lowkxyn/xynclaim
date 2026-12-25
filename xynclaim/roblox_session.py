@@ -11,7 +11,7 @@ from typing import Callable
 
 from xynclaim import APP_NAME, paths, pc_settings, roblox_window, vision, window_size
 from xynclaim.daily_panel import DailyPanel
-from xynclaim.errors import FocusLost, RobloxBox
+from xynclaim.errors import FocusLost, RobloxBox, RobloxClosed
 from xynclaim.menus import MAIN_MENU_TIMEOUT
 from xynclaim.pc_settings import GRAPHICS_BARS
 from xynclaim.roblox_box import RECONNECT_BUTTON
@@ -25,15 +25,19 @@ class RobloxSession(DailyPanel):
 
     # Before the first slot
 
-    def open_game(self) -> None:
-        """Get Roblox open, sized, quiet and on DBOG's main menu."""
+    def open_game(self, only_this_roblox: bool = False) -> None:
+        """Get Roblox open, sized, quiet and on DBOG's main menu.
+
+        only_this_roblox: in the middle of a run, a Roblox that's gone was closed by you. It isn't
+        opened again, and another one isn't used instead.
+        """
         pc_settings.keep_display_awake()
         self._display_awake = True
         used_before = self.roblox_pid
-        already_running = self.ensure_roblox_window()
+        already_running = self.ensure_roblox_window(only_this_roblox)
         if self.roblox_pid != used_before:
             self.opened_roblox = not already_running
-        self.size_window()
+        self.size_window(only_this_roblox)
         # Only now is it certain which display Roblox is on.
         self.make_room(self.geometry.hwnd)
         self.capture = vision.ScreenCapture(self.geometry)
@@ -46,11 +50,11 @@ class RobloxSession(DailyPanel):
             # so this run's cleanup raises it back to the player's level.
             self.lower_graphics_in_game()
 
-    def size_window(self) -> None:
+    def size_window(self, only_this_roblox: bool = False) -> None:
         """Make the game area exactly 1920x1080. Every click and picture relies on that."""
         if self.geometry is None:
             raise RuntimeError("Roblox window geometry is unavailable")
-        self.wait_until_window_settles()
+        self.wait_until_window_settles(only_this_roblox)
         self.input.set_geometry(self.geometry)
         if not roblox_window.focus_roblox(self.geometry.hwnd):
             raise RuntimeError("Couldn't focus Roblox before window setup")
@@ -61,7 +65,7 @@ class RobloxSession(DailyPanel):
             self.run_display,
             rollback_guard=self.require_focus,
         )
-        self.wait_until_window_settles()
+        self.wait_until_window_settles(only_this_roblox)
         if (self.geometry.width, self.geometry.height) != (SCREEN_WIDTH, SCREEN_HEIGHT):
             raise RuntimeError(
                 f"Roblox client must be {SCREEN_WIDTH}x{SCREEN_HEIGHT}, got "
@@ -71,9 +75,14 @@ class RobloxSession(DailyPanel):
             raise RuntimeError("Couldn't restore Roblox focus after window setup")
         self.input.set_geometry(self.geometry)
 
-    def wait_until_window_settles(self) -> None:
+    def wait_until_window_settles(self, only_this_roblox: bool = False) -> None:
+        def keep_waiting() -> None:
+            self.check_stopped()
+            if only_this_roblox:
+                self.check_roblox_is_open()
+
         self.geometry = roblox_window.wait_for_stable_geometry(
-            self.geometry.hwnd, cancel_check=self.check_stopped
+            self.geometry.hwnd, cancel_check=keep_waiting, process_id=self.roblox_pid if only_this_roblox else None
         )
         self.attach_roblox_process(self.geometry)
 
@@ -229,12 +238,12 @@ class RobloxSession(DailyPanel):
             else:
                 self.log("Roblox had no active audio session to mute")
 
-    def ensure_roblox_window(self) -> bool:
+    def ensure_roblox_window(self, only_this_roblox: bool = False) -> bool:
         self.check_stopped()
         roblox_window.ensure_default_desktop()
         deadline = self.clock() + 15.0
         # After a pause there may be a second Roblox open. The run goes on in its own one.
-        own = self.roblox_pid if self.process_running() else None
+        own = self.roblox_pid if only_this_roblox or self.process_running() else None
         while self.clock() < deadline:
             self.check_stopped()
             geometry = roblox_window.find_roblox_window(own)
@@ -243,11 +252,15 @@ class RobloxSession(DailyPanel):
                 self.attach_roblox_process(geometry)
                 if roblox_window.focus_roblox(geometry.hwnd):
                     return True
+            if only_this_roblox and not self.process_running():
+                raise RobloxClosed("Roblox closed during the run")
             if not self.roblox_running():
                 break
             time.sleep(0.5)
 
         self.check_stopped()
+        if only_this_roblox:
+            raise RobloxClosed("Roblox's window is gone")
         if roblox_window.find_roblox_window(own) is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
         target_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")

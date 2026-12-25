@@ -134,6 +134,8 @@ class DBOGRunner(Pausing, SlotClaimer):
         self._covered_since: float | None = None  # when a window was first seen over the button to click
         self.pause_problem = ""  # why Resume didn't work
         self.last_slot_failed = False
+        self.try_again_presses: dict[int, int] = {}
+        self.not_put_back = ""  # what a pause couldn't put back
         self.game_ready = False  # on DBOG's menu, so the slots can start or go on
         self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
         self._paused_seconds = 0.0
@@ -143,6 +145,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.sync_day_one_seen = set()
         self.queue, self.position = list(self.slots), -1
         self.game_ready = self.last_slot_failed = False
+        self.try_again_presses = {}
         roblox_window.ensure_default_desktop()
         self._covered_since = None
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
@@ -156,6 +159,8 @@ class DBOGRunner(Pausing, SlotClaimer):
         except (RunStopped, KeyboardInterrupt):
             self.stop_event.set()
             self.errors.append("Run stopped by user")
+            if self.position >= 0 and not self.paused:
+                self.record_unsure_claim(self.queue[self.position])
             self.skip_the_rest(
                 "Run stopped by user", "Run stopped before the Day 1 revisit", include_current=not self.paused
             )
@@ -237,6 +242,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         except SlotUnavailable as error:
             self.log(f"Slot {slot}: not available — {error}")
             record("slot_missing", str(error))
+            self.last_slot_failed = False
             return True
         except SlotHeld as error:
             self.log(f"Slot {slot}: HELD — {error}")
@@ -258,6 +264,7 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.log(f"Slot {slot}: STOPPED SAFELY — {error}")
             self.errors.append(f"Slot {slot}: {error}")
             record("failed", str(error))
+            self.record_unsure_claim(slot)
             self.skip_the_rest("Run stopped after Roblox lost focus")
             return False
         except Exception as error:
@@ -265,6 +272,7 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.log(f"Slot {slot}: FAILED — {detail}")
             self.errors.append(f"Slot {slot}: {detail}")
             record("failed", detail)
+            self.record_unsure_claim(slot)
             # Two slots in a row means it isn't the slot.
             if not self.last_slot_failed and self.back_to_the_menu(error):
                 self.last_slot_failed = True
@@ -313,6 +321,7 @@ class DBOGRunner(Pausing, SlotClaimer):
 
     def leave_held_slot(self, slot: int) -> bool:
         """A held slot is still in its server. Go back to the menu for the next one."""
+        self.last_slot_failed = False
         try:
             self.return_to_main_menu()
         except RunStopped:
@@ -326,6 +335,19 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.skip_the_rest("Navigation failed after a held slot")
             return False
         return True
+
+    def record_unsure_claim(self, slot: int) -> None:
+        """If the run ends right after the Claim click, say so. "Not attempted" would be wrong."""
+        pending = claim_state.read_pending_claim(claim_state.load_claim_state().get(str(slot), {}))
+        if pending is None or pending.refused or pending.reported:
+            return
+        if datetime.fromisoformat(pending.started_utc) < self.started_utc:
+            return
+        self.record_result(SlotResult(
+            slot, "failed", pending.day, 0.0,
+            detail=f"Claim was clicked for Day {pending.day}, but the run couldn't see whether it landed. "
+                   "The next run finds out",
+        ))
 
     def picture_of_failure(self, name: str, ignored: type | tuple = Exception) -> str:
         """Save what was on screen, and return a note that names the file."""

@@ -1,9 +1,10 @@
 """Whole runs, launch to finish, against the pretend game in fake_game.py."""
 import json
+from datetime import datetime, timezone
 
 import pytest
 
-from fake_game import OTHER_APP, PROCESS_NAMES, ROBLOX, TASKBAR, XYNCLAIM, Slot
+from fake_game import OTHER_APP, PROCESS_NAMES, ROBLOX, SECOND_ROBLOX, TASKBAR, XYNCLAIM, Slot
 
 
 def outcomes(report):
@@ -223,6 +224,28 @@ def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
     went_perfectly(second, report)
 
 
+# Roblox closed by you while the run gets back on its feet
+
+
+@pytest.mark.parametrize("another", [False, True])
+@pytest.mark.parametrize("tenths", [1, 3, 5, 6, 8, 10, 12, 15, 25])
+def test_a_roblox_you_close_during_the_clean_up_stays_closed(play, tenths, another):
+    def setup(game, _runner):
+        def close():
+            game.close_roblox()
+            if another:
+                game.windows[SECOND_ROBLOX] = (100, 80, 1296, 759)
+                game.player_opens(SECOND_ROBLOX)
+
+        game.at(60, game.loses_connection)
+        game.at(60 + tenths / 10, close)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert len([1 for _when, kind, _detail in game.trace if kind == "launch"]) == 2  # both at the start
+    assert not game.elsewhere and outcomes(report) == {1: "failed", 2: "not_attempted"}
+
+
 # The PC itself
 
 
@@ -363,7 +386,131 @@ def test_waiting_for_day_one_does_count_a_slot_that_was_claimed_before(play):
     assert game.claims == [] and outcomes(report) == {1: "held", 2: "held", 3: "slot_missing"}
 
 
+@pytest.mark.parametrize("last", [3, 1])
+def test_a_locked_day_one_reward_still_brings_the_others_along(play, last):
+    slots = {n: Slot(locked=n == last) for n in (1, 2, 3)}
+    game, report = play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"))
+
+    assert {slot for slot, _day in game.claims} == {1, 2, 3} and report.errors == []
+
+
+@pytest.mark.parametrize("ends", ["stop", "switch away", "refused"])
+def test_a_line_up_that_was_cut_off_is_finished_by_the_next_run(play, ends):
+    slots = {1: Slot(), 2: Slot(), 3: Slot()}
+
+    def cut_off_after_the_first(game, runner):
+        accept = game._accept_claim
+        leave = {
+            "stop": runner.stop_event.set,
+            "switch away": lambda: game.player_opens(OTHER_APP),
+            "refused": lambda: [setattr(slots[n], "refusals", 99) for n in (1, 2)],
+        }[ends]
+        game._accept_claim = lambda: [accept(), game.after(1 if ends == "refused" else 30, leave)]
+
+    first, report = play(slots, cut_off_after_the_first, slot_mismatch_policies=dict.fromkeys(slots, "sync"))
+    assert first.claims == [(3, 1)]
+    slots[1].refusals = slots[2].refusals = 0
+    later = dict(started=datetime(2026, 12, 25, 2, 0, tzinfo=timezone.utc))
+    second, report = play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"), game=later)
+
+    assert {slot for slot, _day in second.claims} == {1, 2} and report.errors == []
+
+
+def test_a_slot_that_was_only_seen_before_is_not_empty(play):
+    slots = {1: Slot(streak=13), 2: Slot(streak=13), 3: Slot()}
+    play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"))  # 3 is held on Day 1
+
+    slots = {1: Slot(), 2: Slot(), 3: Slot(missing=True)}
+    game, report = play(slots, slot_mismatch_policies=dict.fromkeys(slots, "sync"),
+                        game=dict(started=datetime(2026, 12, 26, 0, 30, tzinfo=timezone.utc)))
+
+    assert game.claims == [] and outcomes(report)[1] == "held"
+
+
+@pytest.mark.parametrize("day, status", [(4, "claimed_verified"), (7, "held")])
+def test_lining_up_with_a_refused_slot_goes_by_the_day_it_showed(play, day, status):
+    game, report = play({1: Slot(streak=3, refusals=99), 2: Slot(streak=day - 1)},
+                        slot_mismatch_policies={1: "always", 2: "align"}, sequence_align_targets={2: 1})
+
+    assert outcomes(report) == {1: "failed", 2: status}
+
+
+@pytest.mark.parametrize("middle", ["held", "refused", "missing"])
+def test_only_two_bad_slots_in_a_row_end_the_run(play, middle):
+    bad = dict(streak=3, dead_clicks=99)
+    slots = {1: Slot(streak=3), 2: Slot(**bad), 3: Slot(streak=6), 4: Slot(**bad), 5: Slot(streak=3)}
+    slots[3].refusals = 99 if middle == "refused" else 0
+    slots[3].missing = middle == "missing"
+    rules = dict.fromkeys(slots, "always") | ({3: "hold"} if middle == "held" else {})
+    game, report = play(slots, slot_mismatch_policies=rules)
+
+    assert game.claims == [(1, 4), (5, 4)]
+
+
+# What a run says about a claim it couldn't see land
+
+
+@pytest.mark.parametrize("seconds", [0.1, 0.5, 0.9])
+@pytest.mark.parametrize("ends", ["stop", "switch away"])
+def test_a_run_that_ends_right_after_the_click_says_so(play, seconds, ends):
+    def end_after_the_click(game, runner):
+        click = game._click_daily
+        leave = runner.stop_event.set if ends == "stop" else lambda: game.player_opens(OTHER_APP)
+
+        def clicked(x, y):
+            game.after(seconds, leave) if 712 <= y < 765 else None
+            return click(x, y)
+
+        game._click_daily = clicked
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, end_after_the_click)
+
+    if not outcomes(report)[1].startswith("claimed"):
+        assert outcomes(report)[1] == "failed" and "Claim was clicked for Day 4" in report.slots[0].detail
+
+
+def test_a_refused_claim_is_never_called_claimed(play):
+    play({1: Slot(streak=3, refusals=99)})
+    game, report = play({1: Slot(streak=3, panel_delay=40)})  # longer than the run waits for a panel
+
+    assert game.claims == [] and outcomes(report) == {1: "no_daily"}
+
+
+def test_an_unsure_claim_is_counted_once(play):
+    slots = {1: Slot(streak=3, closes_panel=True)}
+    _game, first = play(slots)
+    _game, second = play(slots)
+
+    assert outcomes(first) == {1: "claimed_unverified"} and outcomes(second) == {1: "no_daily"}
+
+
 # "Try Again"
+
+
+@pytest.mark.parametrize("trouble", ["connection", "pause"])
+def test_a_slot_that_starts_over_gets_no_more_presses(play, trouble):
+    def setup(game, runner):
+        click, presses = game._click_daily, []
+
+        def clicked(x, y):
+            presses.append(1) if game.button == "refused" and 712 <= y < 765 else None
+            if len(presses) == 2:
+                presses.append("trouble")
+                if trouble == "connection":
+                    game.after(6, game.loses_connection)
+                else:
+                    game.after(3, runner.pause_event.set)
+                    game.after(4, lambda: game.player_opens(OTHER_APP))
+                    game.after(60, runner.pause_event.clear)
+            return click(x, y)
+
+        game._click_daily = clicked
+
+    game, report = play({1: Slot(streak=3, refusals=99), 2: Slot()}, setup)
+
+    # Claim on both visits, and three times Try Again. The last one is slot 2.
+    assert len(presses_of_the_claim_button(game)) == 2 + 3 + 1
+    assert outcomes(report) == {1: "failed", 2: "claimed_verified"}
 
 
 def presses_of_the_claim_button(game):

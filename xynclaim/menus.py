@@ -202,8 +202,10 @@ class Menus(GameScreen):
             self._shared_code_may_be_visible = False
 
     def clear_visible_shared_code(self) -> None:
-        """Don't leave a friend's code on screen when the run ends."""
-        for _ in range(3):
+        """Don't leave a friend's code on screen when the run ends or pauses."""
+        self.make_room(self.geometry.hwnd)  # XynClaim's small window may lie over the field
+        deadline = self.clock() + 10.0
+        while self.clock() < deadline:
             if not self.detector.matches(self.screenshot(), "private_panel")[0]:
                 self._shared_code_may_be_visible = False
                 self.log("No shared-code field remained visible during cleanup")

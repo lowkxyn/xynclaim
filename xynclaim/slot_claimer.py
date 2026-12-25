@@ -147,7 +147,8 @@ class SlotClaimer(DailyPanel, SlotPlan):
             # Claim was clicked and never seen to land. Not proof that it did: the panel may only have
             # been slow. So the note stays, and the next panel settles it.
             clicked = datetime.fromisoformat(pending.started_utc)
-            if next_daily_reset(clicked) == next_daily_reset():
+            if next_daily_reset(clicked) == next_daily_reset() and not pending.refused and not pending.reported:
+                claim_state.add_to_pending_claim(slot, "reported")
                 self.log(f"Slot {slot}: no daily panel any more, so Day {pending.day} most likely landed")
                 self.claimed_days_today[slot] = (pending.day, clicked)
                 result = self.claimed_result(visit, pending.day)

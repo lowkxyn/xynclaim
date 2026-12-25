@@ -1,8 +1,9 @@
 """The plan for the slots: what's still to do, and whether today is the day to claim each one."""
 from __future__ import annotations
 
-from xynclaim import claim_state
+from xynclaim import claim_state, paths
 from xynclaim.errors import SlotHeld
+from xynclaim.history import read_history
 from xynclaim.reports import SlotResult
 
 
@@ -45,9 +46,9 @@ class SlotPlan:
             return
         on_day_one = {
             result.slot for result in self.results
-            if result.day == 1 and result.status in {"held", "claimed_verified", "claimed_unverified"}
+            if result.day == 1 and (result.status == "held" or result.status.startswith("claimed"))
         }
-        if sync_slots <= self.sync_day_one_seen and sync_slots <= on_day_one:
+        if all(slot in on_day_one or self.claimed_day_one_today(slot) for slot in sync_slots):
             self.queue.extend(
                 result.slot for result in self.results
                 if result.slot in sync_slots and result.status == "held" and result.day == 1
@@ -68,9 +69,21 @@ class SlotPlan:
         self.skip_second_visits(second_visits, include_current)
 
     def is_empty(self, slot: int) -> bool:
-        """No character here: this run couldn't open the slot, and no run ever claimed it."""
-        missing = any(result.slot == slot and result.status == "slot_missing" for result in self.results)
-        return missing and str(slot) not in claim_state.load_claim_state()
+        """No character here: this run couldn't open the slot, and no run ever saw its daily."""
+        if not any(result.slot == slot and result.status == "slot_missing" for result in self.results):
+            return False
+        return str(slot) not in claim_state.load_claim_state() and not any(
+            result.get("slot") == slot and result.get("day")
+            for record in read_history(paths.HISTORY_PATH) for result in record.get("slots") or []
+            if isinstance(result, dict)
+        )
+
+    @staticmethod
+    def claimed_day_one_today(slot: int) -> bool:
+        """An earlier run today may have been cut off between the Day 1 claims."""
+        from xynclaim.settings import recorded_day_today
+
+        return recorded_day_today(claim_state.load_claim_state().get(str(slot), {})) == (1, True)
 
     # Should this slot be claimed today?
 
@@ -122,7 +135,7 @@ class SlotPlan:
         waiting = [
             other for other in self.slots
             if self.slot_mismatch_policies.get(other) == "sync" and other not in self.sync_day_one_seen
-            and not self.is_empty(other)
+            and not self.is_empty(other) and not self.claimed_day_one_today(other)
         ]
         if waiting:
             raise SlotHeld(
@@ -153,6 +166,9 @@ class SlotPlan:
             day, _ = recorded_day_today({"claimed_day": claimed[0], "claimed_utc": claimed[1].isoformat()})
             if day is not None:
                 return day
+        for result in self.results:
+            if result.slot == target and result.status == "failed" and result.day is not None:
+                return result.day  # refused today, but its day was read
         day, claimed_today = recorded_day_today(claim_state.load_claim_state().get(str(target), {}))
         if target in self.slots and not claimed_today:
             return None

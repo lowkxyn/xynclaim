@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from xynclaim import roblox_window
 from xynclaim.errors import FocusLost, ResetPassed, RobloxClosed, RunStopped
-from xynclaim.reports import SlotResult
+from xynclaim.reports import SlotResult, what_went_wrong
 from xynclaim.roblox_session import RobloxSession
 from xynclaim.settings import next_daily_reset
 
@@ -34,13 +34,14 @@ class Pausing(RobloxSession):
     def put_back_for_now(self) -> None:
         errors = list(self.errors)
         self.put_everything_back(close_roblox=False)
-        # You may already be clicking around by now. What that spoils is in the log, but the run is fine.
+        # You may already be clicking around by now, and that can spoil a step. You're told, but the run is fine.
+        self.not_put_back = what_went_wrong(self.errors[len(errors):]) if self.process_running() else ""
         self.errors = errors
 
     def set_up_again(self) -> None:
         """Start over with the game, without a pause."""
         self.put_back_for_now()
-        self.open_game()
+        self.open_game(only_this_roblox=True)
 
     def wait_for_resume(self) -> None:
         self.paused_since = time.monotonic()
@@ -147,6 +148,8 @@ class Pausing(RobloxSession):
             roblox = "RESUME opens Roblox again"
         else:
             roblox = "Roblox is closed, so open DBOG on the same account first"
+        if self.not_put_back:
+            roblox += f", but: {self.not_put_back}"
         minutes = max(0, int((self.resets_at - datetime.now(timezone.utc)).total_seconds() // 60))
         time_left = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
         return (

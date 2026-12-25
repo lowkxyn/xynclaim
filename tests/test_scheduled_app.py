@@ -12,7 +12,8 @@ from xynclaim.bridge import XynClaimAPI
 
 
 @pytest.fixture
-def scheduled_api(tmp_path, engine_files):
+def scheduled_api(tmp_path, engine_files, monkeypatch):
+    monkeypatch.setattr(app, "UNUSED_WINDOW_SECONDS", 0)
     api = XynClaimAPI(tmp_path / "settings.json")
     save_settings(api.settings_path, replace(default_settings(), schedule_enabled=True))
     api._bind_window(mock.MagicMock())
@@ -194,6 +195,7 @@ def after_the_run(scheduled_api, monkeypatch):
         while events and events[0][0] <= clock[0]:
             events.pop(0)[1]()
 
+    monkeypatch.setattr(app, "UNUSED_WINDOW_SECONDS", 600)
     monkeypatch.setattr(app, "time", mock.Mock(monotonic=lambda: clock[0], sleep=sleep))
     scheduled_api._worker = threading.Thread(target=lambda: None)
     scheduled_api._worker.start()
@@ -232,3 +234,23 @@ def test_the_schedule_cannot_be_switched_on_with_a_friends_code(scheduled_api):
         # It can always be switched off.
         api.save_schedule(config | {"enabled": False})
         sync.assert_called_once()
+
+
+def test_giving_up_keeps_the_window_if_you_clicked_in_it(scheduled_api, engine_files):
+    api = scheduled_api
+    with mock.patch.object(app, "roblox_in_use", return_value=True), mock.patch.object(
+        api._stop_event, "wait", side_effect=lambda _seconds: api.window_used()
+    ):
+        app.scheduled_start(api)
+    api._window.destroy.assert_not_called()
+
+
+def test_a_night_with_nothing_due_is_in_history(scheduled_api, engine_files):
+    api = scheduled_api
+    save_settings(api.settings_path, replace(
+        load_settings(api.settings_path), slots=(1,), sequence_modes={1: "hold"}))
+    with mock.patch.object(app, "roblox_in_use", return_value=False):
+        app.scheduled_start(api)
+    [record] = read_history(engine_files / "history.jsonl")
+    assert "No selected slots are due" in record["errors"][0]
+    api._window.destroy.assert_called_once()

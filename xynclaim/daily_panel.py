@@ -181,19 +181,20 @@ class DailyPanel(Menus):
             start_streak = self.read_streak(before)
             expected = day if start_streak is None else start_streak + 1
             clicked = self.first_claim_click(slot, day)
-        waits = list(TRY_AGAIN_WAITS)
         clicked_again = False
         while True:
             screen = self.wait_for_streak(expected)
             if screen is not None:
                 return screen
             if self.offers_try_again():
-                if not waits:
+                pressed = self.try_again_presses.get(slot, 0)
+                if pressed == len(TRY_AGAIN_WAITS):
+                    claim_state.add_to_pending_claim(slot, "refused")
                     raise ClaimRefused(
                         f"DBOG refused Day {day} {len(TRY_AGAIN_WAITS) + 1} times (\"Try Again\"). "
                         "It's still there to claim, so run this slot again later", day
                     )
-                self.press_try_again(slot, waits.pop(0))
+                self.press_try_again(slot, TRY_AGAIN_WAITS[pressed])
             elif not clicked_again and self.click_claim_again(slot, day):
                 clicked_again = True
             else:
@@ -233,6 +234,8 @@ class DailyPanel(Menus):
         # Look again each time: only ever press what says Try Again.
         while self.offers_try_again():
             if self.click(*CLAIM_BUTTON):
+                # Counted for the whole run: the slot may have to start over in between.
+                self.try_again_presses[slot] = self.try_again_presses.get(slot, 0) + 1
                 time.sleep(1.0)  # or the old words would count as the answer
                 return
 

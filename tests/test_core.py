@@ -76,6 +76,8 @@ def bare_runner(**attrs):
         pause_event=threading.Event(),
         paused=False,
         _covered_since=None,
+        try_again_presses={},
+        not_put_back="",
         paused_since=0.0,
         pause_problem="",
         game_ready=False,
@@ -1117,7 +1119,7 @@ class WindowLifecycleTests(unittest.TestCase):
 
         self.assertEqual(stable, replacement)
         self.assertEqual(client_geometry.call_args_list, [mock.call(111), mock.call(222)])
-        find_window.assert_called_once_with()
+        find_window.assert_called_once_with(None)
 
     def test_live_log_is_created_only_after_the_run_mutex_is_acquired(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

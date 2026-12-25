@@ -173,9 +173,12 @@ def unminimize(hwnd: int) -> None:
 
 def wait_for_stable_geometry(
     hwnd: int, timeout: float = 30.0, stable_for: float = 2.0,
-    cancel_check: Callable[[], None] | None = None,
+    cancel_check: Callable[[], None] | None = None, process_id: int | None = None,
 ) -> RobloxGeometry:
-    """Wait through Roblox's launch window replacement and resize animation."""
+    """Wait through Roblox's launch window replacement and resize animation.
+
+    process_id: only accept another window of this process.
+    """
     deadline = time.monotonic() + timeout
     last_bounds: tuple[int, int, int, int, int] | None = None
     stable_since = time.monotonic()
@@ -186,7 +189,7 @@ def wait_for_stable_geometry(
         unminimize(hwnd)
         latest = client_geometry(hwnd)
         if latest is None:
-            replacement = find_roblox_window()
+            replacement = find_roblox_window(process_id)
             if replacement is not None:
                 hwnd = replacement.hwnd
                 latest = replacement
