@@ -303,6 +303,7 @@ class FakeGame:
         *,
         running=False,
         screen="blank",
+        picked=None,
         window=(100, 80, 1296, 759),
         displays=((0, 0, 2560, 1440),),
         load_seconds=20.0,
@@ -312,7 +313,7 @@ class FakeGame:
         self.now = 1000.0
         self.started = started - timedelta(seconds=self.now)
         self.screen = "blank"
-        self.slot = None  # the slot being previewed or played
+        self.slot = picked  # the slot being previewed or played
         self.selected = None
         self.typed = ""
         self.ctrl_down = False

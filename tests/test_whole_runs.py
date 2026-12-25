@@ -55,12 +55,29 @@ def test_a_fresh_launch_claims_what_is_due_and_leaves_the_game_on_the_main_menu(
     assert not game.awake
 
 
-@pytest.mark.parametrize("screen", ["main_menu", "world", "game_menu", "travel_menu"])
+@pytest.mark.parametrize("screen", [
+    "title", "main_menu", "slot_select", "server_menu", "private_panel", "world", "daily", "game_menu", "travel_menu",
+])
 def test_a_run_can_start_from_wherever_the_game_already_is(play, screen):
-    game, report = play({1: Slot(streak=3), 2: Slot()}, game=dict(running=True, screen=screen))
+    game, report = play({1: Slot(streak=3), 2: Slot()}, game=dict(running=True, screen=screen, picked=2))
 
-    assert game.claims == [(1, 4), (2, 1)]
-    assert report.errors == []
+    went_perfectly(game, report)
+    assert report.total_seconds < 400
+
+
+@pytest.mark.parametrize("seconds", [2, 9, 30])
+def test_a_run_can_start_while_a_server_is_still_loading(play, seconds):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, game=dict(running=True, picked=2),
+                        setup=lambda game, _runner: game.at(seconds, game._enter_world))
+
+    went_perfectly(game, report)
+
+
+def test_something_else_in_the_roblox_window_is_named_after_one_wait(play):
+    game, report = play({1: Slot()}, game=dict(running=True, screen="join_error"))
+
+    assert "Roblox is open, but DBOG's main menu didn't appear" in report.errors[0]
+    assert report.total_seconds < 210
 
 
 def test_twelve_slots_in_one_run(play):

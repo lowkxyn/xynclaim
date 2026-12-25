@@ -147,11 +147,11 @@ def test_ghost_recovery_closes_only_stuck_processes(run_environment, monkeypatch
 @pytest.mark.parametrize("already_running", [False, True])
 def test_main_menu_timeout_mentions_sign_in_only_for_a_fresh_launch(already_running):
     runner = bare_runner()
-    runner.wait_for_main_menu = mock.Mock(side_effect=TimeoutError("main_menu"))
+    runner.wait_for = mock.Mock(side_effect=TimeoutError("main_menu"))
     runner.screenshot = mock.Mock(return_value="screen")
     runner.prepare_menu = mock.Mock(side_effect=TimeoutError("game_menu"))
 
-    with pytest.raises((RuntimeError, TimeoutError)) as raised:
+    with pytest.raises(RuntimeError, match="main menu") as raised:
         runner.finish_launch(already_running)
 
     assert ("sign in" in str(raised.value)) is not already_running
@@ -164,7 +164,7 @@ def _already_running_runner(visible_state):
     runner.prepare_menu = mock.Mock()
     runner.click_transition = mock.Mock()
     runner.click_until_gone = mock.Mock()
-    runner.wait_for_main_menu = mock.Mock()
+    runner.wait_for = mock.Mock(return_value=("screen", 0.9))
     runner.click = mock.Mock()
     return runner
 
@@ -178,17 +178,18 @@ def test_already_open_off_main_menu_goes_there_through_travel(visible_state):
     runner.prepare_menu.assert_called_once()
     assert runner.click_transition.call_args.args[:2] == menus.MENU_TRAVEL_TAB
     assert runner.click_until_gone.call_args.args[:2] == menus.TRAVEL_MAIN_MENU
-    runner.wait_for_main_menu.assert_called_once()
+    runner.wait_for.assert_called_once()
 
 
-def test_already_open_on_main_menu_skips_the_menu_route():
-    runner = _already_running_runner("main_menu")
+@pytest.mark.parametrize("visible_state", ["main_menu", "slot_select"])
+def test_already_open_on_a_menu_the_run_can_start_from_skips_the_menu_route(visible_state):
+    runner = _already_running_runner(visible_state)
 
     runner.finish_launch(already_running=True)
 
     runner.prepare_menu.assert_not_called()
     runner.click_transition.assert_not_called()
-    runner.wait_for_main_menu.assert_called_once()
+    runner.wait_for.assert_called_once()
 
 
 def test_already_open_on_a_loading_screen_falls_back_to_waiting():
@@ -199,16 +200,16 @@ def test_already_open_on_a_loading_screen_falls_back_to_waiting():
 
     runner.click_transition.assert_not_called()
     runner.click_until_gone.assert_not_called()
-    runner.wait_for_main_menu.assert_called_once()
+    assert [call.args[0] for call in runner.wait_for.call_args_list] == [
+        ("main_menu", "world"), ("main_menu", "slot_select"),
+    ]
 
 
 def test_fresh_launch_never_presses_m():
     runner = _already_running_runner(None)
     runner.check_stopped = mock.Mock()
 
-    with mock.patch.object(time, "sleep"), mock.patch.object(
-        time, "monotonic", side_effect=[0.0, 30.0]
-    ):
+    with mock.patch.object(time, "sleep"), mock.patch.object(time, "monotonic", side_effect=range(0, 300, 30)):
         runner.finish_launch(already_running=False)
 
     runner.prepare_menu.assert_not_called()

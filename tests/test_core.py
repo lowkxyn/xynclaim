@@ -971,7 +971,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         def wait_for(_target, _timeout, on_frame):
             with mock.patch.object(time, "monotonic", return_value=2.0):
-                on_frame("title-screen", 0.0)
+                on_frame("title-screen")
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
@@ -989,7 +989,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         def wait_for(_target, _timeout, on_frame):
             with mock.patch.object(time, "monotonic", return_value=2.0):
-                on_frame("title-screen", 0.0)
+                on_frame("title-screen")
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
@@ -1007,7 +1007,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         def wait_for(_target, _timeout, on_frame):
             with mock.patch.object(time, "monotonic", return_value=2.0):
-                on_frame("world-screen", 0.0)
+                on_frame("world-screen")
             return "main-screen", 1.0
 
         runner.wait_for = mock.MagicMock(side_effect=wait_for)
@@ -1028,7 +1028,7 @@ class SafeNavigationTests(unittest.TestCase):
 
                 def wait_for(_target, _timeout, on_frame):
                     with mock.patch.object(time, "monotonic", return_value=2.0):
-                        on_frame("unsafe-screen", 0.0)
+                        on_frame("unsafe-screen")
                     return "main-screen", 1.0
 
                 runner.wait_for = mock.MagicMock(side_effect=wait_for)

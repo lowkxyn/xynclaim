@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from typing import Callable
 
 import numpy as np
 
@@ -26,18 +27,22 @@ class Menus(GameScreen):
     """The way through DBOG's menus."""
 
     def wait_for_main_menu(self, timeout: float = MAIN_MENU_TIMEOUT) -> None:
-        # DBOG's title screen ("Press Any Button To Continue") waits for input,
-        # so click the middle every 2 s until the main menu shows.
+        self.wait_for("main_menu", timeout, self.title_presser())
+
+    def title_presser(self) -> Callable[[np.ndarray], None]:
+        """Something to do on every look while waiting for a menu.
+
+        DBOG's title screen ("Press Any Button To Continue") waits for input, so it clicks the
+        middle every 2 s, unless the picture shows a place where that would do something else.
+        """
         click_count = 0
         next_click = 1.0
         start = self.clock()
 
-        def press_through_title(_screen: np.ndarray, _score: float) -> None:
+        def press_through_title(screen: np.ndarray) -> None:
             nonlocal click_count, next_click
-            for unsafe_state in ("world", "daily_rewards", "game_menu", "travel_menu"):
-                visible, _ = self.detector.matches(_screen, unsafe_state)
-                if visible:
-                    return
+            if self.shows(screen, "world", "daily_rewards", "game_menu", "travel_menu"):
+                return
             elapsed = self.clock() - start
             if elapsed >= next_click:
                 # Non-fatal here: while the game is still coming up the foreground
@@ -50,7 +55,7 @@ class Menus(GameScreen):
                 click_count += 1
                 next_click = elapsed + 2.0
 
-        self.wait_for("main_menu", timeout, press_through_title)
+        return press_through_title
 
     @staticmethod
     def slot_point(slot: int) -> tuple[int, int]:
@@ -125,13 +130,17 @@ class Menus(GameScreen):
                 raise UnsafeGameState(
                     f"Slot {slot} opened an unrecognized screen instead of the server menu"
                 ) from error
+        self.join_private_server()
+
+    def join_private_server(self) -> None:
+        """From the destination list or the join panel into the server, with the slot that's picked."""
         # Destination list -> North Earth opens "Join a private server" / "Join a friend".
         self.click_transition(
             *DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"
         )
         time.sleep(0.5)
 
-        while not self.fill_in_server_code(slot):
+        while not self.fill_in_server_code():
             self.wait_for("private_panel", 8.0)
         try:
             attempt = 0
@@ -170,7 +179,7 @@ class Menus(GameScreen):
                 )
             raise JoinCodeRejected(f"{message} Diagnostic: {diagnostic.name}") from error
 
-    def fill_in_server_code(self, slot: int) -> bool:
+    def fill_in_server_code(self) -> bool:
         """Click the code field and, for a friend's server, type their code. False means start over,
         like click.
 
@@ -180,7 +189,7 @@ class Menus(GameScreen):
             return False
         if self.access_mode != "shared":
             return True
-        self.log(f"Slot {slot}: entering shared server code (value hidden)")
+        self.log("Entering the shared server code (value hidden)")
         # Set before typing, because it can be cut short with half the code on screen.
         self._shared_code_may_be_visible = True
         return self.type_over(self.server_code)
@@ -221,8 +230,12 @@ class Menus(GameScreen):
             screen = self.screenshot()
         self.wait_for("game_menu", 5.0)
 
-    def return_to_main_menu(self) -> None:
+    def leave_server(self) -> None:
+        """M, Travel, Main Menu. Works from anywhere in a server."""
         self.prepare_menu()
         self.click_transition(*MENU_TRAVEL_TAB, "travel_menu", 5.0, "game_menu")
         self.click_until_gone(*TRAVEL_MAIN_MENU, "travel_menu", 8.0)
+
+    def return_to_main_menu(self) -> None:
+        self.leave_server()
         self.wait_for_main_menu(MAIN_MENU_TIMEOUT)

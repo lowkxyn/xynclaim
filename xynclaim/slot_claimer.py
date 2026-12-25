@@ -81,14 +81,6 @@ class SlotClaimer(DailyPanel, SlotPlan):
             self.open_public_fallback(visit.slot)
             visit.server_route = "public_fallback"
 
-    def find_daily_panel(self) -> np.ndarray | None:
-        """The settled daily panel, or None when the world loads without one."""
-        loaded, screen = self.wait_for_daily_or_world()
-        if loaded != "world":
-            return screen
-        has_daily, screen = self.wait_for_daily_grace()
-        return screen if has_daily else None
-
     def read_and_save_receipt(self, result: SlotResult, screen: np.ndarray) -> None:
         """Find out what the claim gave, and keep a picture of the popup."""
         slot, day, reward = result.slot, result.day, result.reward

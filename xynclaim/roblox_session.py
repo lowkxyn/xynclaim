@@ -10,13 +10,14 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from xynclaim import APP_NAME, paths, pc_settings, roblox_window, vision, window_size
+from xynclaim.daily_panel import DailyPanel
 from xynclaim.errors import FocusLost
-from xynclaim.menus import MAIN_MENU_TIMEOUT, MENU_TRAVEL_TAB, TRAVEL_MAIN_MENU, Menus
+from xynclaim.menus import MAIN_MENU_TIMEOUT
 from xynclaim.pc_settings import GRAPHICS_BARS
 from xynclaim.roblox_window import GAME_URI, SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 
-class RobloxSession(Menus):
+class RobloxSession(DailyPanel):
     """Everything around the claiming: starting, settings, closing."""
 
     # Before the first slot
@@ -284,47 +285,59 @@ class RobloxSession(Menus):
         )
 
     def finish_launch(self, already_running: bool) -> None:
+        """Get to where a run can start: DBOG's main menu, or the slot list if it's already there."""
         if already_running:
-            # Anywhere but the main menu (in the world, on the daily panel, in a
-            # menu) goes back through M > Travel > Main Menu, the same route a slot
-            # takes when no daily panel shows. Clicking through the intro-skip
-            # instead would fire abilities at the character in the world.
-            on_main_menu, _ = self.detector.matches(self.screenshot(), "main_menu")
-            if not on_main_menu:
-                self.log(
-                    "Roblox is already open but not on the main menu; going there "
-                    "through the DBOG menu before starting"
-                )
-                try:
-                    self.prepare_menu()
-                except TimeoutError:
-                    # Intro or loading screen: the game menu can't open yet, so
-                    # fall through to the normal wait for the main menu.
-                    self.log("DBOG menu didn't open; waiting for the main menu instead")
-                else:
-                    self.click_transition(*MENU_TRAVEL_TAB, "travel_menu", 5.0, "game_menu")
-                    self.click_until_gone(*TRAVEL_MAIN_MENU, "travel_menu", 8.0)
-        try:
-            self.wait_for_main_menu(MAIN_MENU_TIMEOUT)
-        except TimeoutError as error:
-            if already_running:
-                raise
-            raise RuntimeError(
-                "DBOG's main menu never appeared. If Roblox is asking you to sign in, "
-                "sign in there and run again"
-            ) from error
-        if not already_running:
+            try:
+                self.leave_whatever_is_open()
+                self.wait_for(("main_menu", "slot_select"), MAIN_MENU_TIMEOUT, self.title_presser())
+            except TimeoutError as error:
+                raise RuntimeError(
+                    "Roblox is open, but DBOG's main menu didn't appear. "
+                    "Go to the main menu in that window and run again"
+                ) from error
+            # Roblox swallows the first synthetic click after it is focused by hand.
+            while not self.click(960, 300):
+                self.screenshot()
+            time.sleep(0.5)
+        else:
+            try:
+                self.wait_for_main_menu(MAIN_MENU_TIMEOUT)
+            except TimeoutError as error:
+                raise RuntimeError(
+                    "DBOG's main menu never appeared. If Roblox is asking you to sign in, "
+                    "sign in there and run again"
+                ) from error
             self.log("Main menu visible — waiting for DBOG services to become interactive")
             deadline = self.clock() + 25.0
             while self.clock() < deadline:
                 self.check_stopped()
                 time.sleep(0.25)
-        if already_running:
-            # Roblox swallows the first synthetic click after it is focused by hand.
-            while not self.click(960, 300):
-                self.screenshot()
-            time.sleep(0.5)
         self.log("Main menu detected")
+
+    def leave_whatever_is_open(self) -> None:
+        """Roblox was open already, so DBOG can be showing anything. Set off for the main menu.
+
+        In a server that's always through M, the same as after a slot. Clicking through the title
+        screen instead would fire abilities at the character.
+        """
+        screen = self.screenshot()
+        if self.shows(screen, "main_menu", "slot_select"):
+            return
+        self.log("Roblox is already open but not on the main menu; going there through the DBOG menu before starting")
+        if self.shows(screen, "server_menu", "private_panel"):
+            # These two have no way back, so go in and leave from there. Nothing is claimed on the way.
+            self.join_private_server()
+            self.find_daily_panel()
+        for _ in range(3):
+            try:
+                self.leave_server()
+                return
+            except TimeoutError:
+                # The title or a loading screen: DBOG's menu can't open yet.
+                self.log("DBOG menu didn't open; waiting for the main menu instead")
+            screen, _ = self.wait_for(("main_menu", "world"), MAIN_MENU_TIMEOUT, self.title_presser())
+            if not self.shows(screen, "world"):
+                return
 
     def lower_graphics_in_game(self) -> None:
         """Drop to graphics bar 1 with Roblox's own Shift+F10, remembering where to go back to.

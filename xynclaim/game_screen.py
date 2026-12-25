@@ -239,24 +239,31 @@ class GameScreen:
         reports.prune_report_files("diagnostic_*.png", MAX_DIAGNOSTICS)
         return path
 
+    def shows(self, screen: np.ndarray, *names: str) -> bool:
+        """Whether this picture is one of these screens."""
+        return any(self.detector.matches(screen, name)[0] for name in names)
+
     def wait_for(
         self,
-        name: str,
+        name: str | tuple[str, ...],
         timeout: float,
-        on_poll: Callable[[np.ndarray, float], None] | None = None,
+        on_poll: Callable[[np.ndarray], None] | None = None,
     ) -> tuple[np.ndarray, float]:
+        """Keep looking until this screen shows, or one of these screens."""
+        names = (name,) if isinstance(name, str) else name
         deadline = self.clock() + timeout
         best_score = 0.0
         while self.clock() < deadline:
             screen = self.screenshot()
-            matched, score = self.detector.matches(screen, name)
-            best_score = max(best_score, score)
-            if matched:
-                return screen, score
+            for wanted in names:
+                matched, score = self.detector.matches(screen, wanted)
+                best_score = max(best_score, score)
+                if matched:
+                    return screen, score
             if on_poll:
-                on_poll(screen, score)
+                on_poll(screen)
             time.sleep(POLL_INTERVAL)
-        raise TimeoutError(f"Timed out waiting for {name}; best score {best_score:.3f}")
+        raise TimeoutError(f"Timed out waiting for {' or '.join(names)}; best score {best_score:.3f}")
 
     def wait_for_either(
         self, first: str, second: str, timeout: float

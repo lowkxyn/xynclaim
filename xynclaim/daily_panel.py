@@ -114,6 +114,14 @@ class DailyPanel(Menus):
                 stable_since = self.clock()
         raise TimeoutError("Daily panel day did not settle")
 
+    def find_daily_panel(self) -> np.ndarray | None:
+        """The settled daily panel, or None when the world loads without one."""
+        loaded, screen = self.wait_for_daily_or_world()
+        if loaded != "world":
+            return screen
+        has_daily, screen = self.wait_for_daily_grace()
+        return screen if has_daily else None
+
     def wait_for_daily_or_world(self) -> tuple[str, np.ndarray]:
         deadline = self.clock() + WORLD_TIMEOUT
         best_daily = 0.0
