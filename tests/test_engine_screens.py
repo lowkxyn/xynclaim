@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, roblox_window, window_size
+from xynclaim import errors, game_screen, roblox_window, window_size
 from test_core import bare_runner
 
 
@@ -78,7 +78,7 @@ def test_slow_destination_list_after_the_last_slot_click_is_waited_for_without_c
     with pytest.raises(errors.RunStopped):
         runner.open_private_slot(9)
 
-    runner.wait_for.assert_called_once_with("server_menu", claimer.TRANSITION_GRACE_SECONDS)
+    runner.wait_for.assert_called_once_with("server_menu", game_screen.TRANSITION_GRACE_SECONDS)
     assert runner.click_transition.call_args_list[1] == mock.call(
         *claimer.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"
     )
@@ -112,7 +112,7 @@ def test_first_click_waits_for_a_source_menu_that_is_still_fading_in():
 
     assert runner.click_transition(715, 330, "server_menu", 0.8, "slot_select") == ("destinations", 0.9)
 
-    runner.wait_for_either.assert_called_once_with("server_menu", "slot_select", claimer.SOURCE_SETTLE_SECONDS)
+    runner.wait_for_either.assert_called_once_with("server_menu", "slot_select", game_screen.SOURCE_SETTLE_SECONDS)
     runner.click.assert_called_once_with(715, 330, 1)
 
 
