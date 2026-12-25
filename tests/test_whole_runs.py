@@ -90,6 +90,28 @@ def test_losing_the_connection_part_way_costs_nothing(play, second):
     assert report.errors == [] and not game.forbidden and not game.elsewhere
 
 
+@pytest.mark.parametrize("second", [5, 9, 12, 18, 25, 32, 40])
+def test_losing_the_connection_while_dbog_loads_costs_nothing(play, second):
+    game, report = play({1: Slot(streak=3), 2: Slot()}, close_when_done=True,
+                        setup=lambda game, _runner: game.at(second, game.loses_connection))
+
+    assert game.claims == [(1, 4), (2, 1)]
+    assert report.errors == [] and game.reconnects == 1
+    assert len([entry for entry in game.trace if entry[1] == "launch"]) == 2  # no second Roblox
+    assert ROBLOX not in game.windows  # it's still the Roblox this run opened
+
+
+def test_a_connection_that_drops_again_while_dbog_loads_ends_the_run(play):
+    def setup(game, _runner):
+        for second in range(12, 400, 9):
+            game.at(second, game.loses_connection)
+
+    game, report = play({1: Slot(streak=3)}, setup)
+
+    assert outcomes(report) == {1: "not_attempted"} and game.now < 1000 + 300
+    assert "Roblox lost the connection to DBOG" in report.errors[0]
+
+
 def test_the_connection_that_keeps_dropping_ends_the_run(play):
     def drop_out_of_every_server(game, _runner):
         game._enter_world = game.loses_connection

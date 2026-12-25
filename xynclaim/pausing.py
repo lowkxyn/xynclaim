@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 
 from xynclaim import roblox_window
-from xynclaim.errors import FocusLost, ResetPassed, RobloxClosed, RunStopped
+from xynclaim.errors import FocusLost, ResetPassed, RobloxBox, RobloxClosed, RunStopped
 from xynclaim.reports import SlotResult, what_went_wrong
 from xynclaim.roblox_session import RobloxSession
 from xynclaim.settings import next_daily_reset
@@ -100,7 +100,12 @@ class Pausing(RobloxSession):
     def open_game_or_pause(self) -> None:
         """The start of a run. If you walk off meanwhile, visit_slots pauses before the first slot."""
         try:
-            self.open_game()
+            try:
+                self.open_game()
+            except RobloxBox as box:
+                if not box.can_reconnect:
+                    raise
+                self.set_up_again()  # this presses Reconnect
             self.game_ready = True
         except (FocusLost, RobloxClosed) as error:
             if not self.left_for_a_pause(error):
