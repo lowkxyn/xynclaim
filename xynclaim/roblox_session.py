@@ -24,7 +24,6 @@ class RobloxSession(DailyPanel):
 
     def open_game(self) -> None:
         """Get Roblox open, sized, quiet and on DBOG's main menu."""
-        self._tidying_up = False
         pc_settings.keep_display_awake()
         self._display_awake = True
         already_running = self.ensure_roblox_window()
@@ -84,8 +83,9 @@ class RobloxSession(DailyPanel):
 
     # After the last slot, however the run ended
 
-    def put_everything_back(self) -> None:
-        """Undo what open_game changed on the PC, and close Roblox if asked to."""
+    def put_everything_back(self, close_roblox: bool) -> None:
+        """Undo what open_game changed on the PC. Each step forgets what it undid, so open_game can
+        run again after this."""
         # This needs Roblox in front to tidy up, so it takes focus back.
         self._focus_stop_armed = False
         self._tidying_up = True
@@ -103,26 +103,26 @@ class RobloxSession(DailyPanel):
         # Close before restoring audio when requested. Otherwise shutdown can
         # emit a brief unmuted burst between restoration and process exit.
         try:
-            self.close_then_restore_audio()
+            self.close_then_restore_audio(close_roblox)
         finally:
             if self._audio_com is not None:
                 self.clean_up(self._audio_com.CoUninitialize, "Audio COM cleanup failed")
                 self._audio_com = None
-        if not self.close_when_done and self.process_running():
+        if not close_roblox and self.process_running():
             # Default: the last slot ends on the main menu, ready to play.
             self.log("Leaving Roblox open")
         if self.capture is not None:
             self.clean_up(self.capture.close, "Capture cleanup failed")
-        if (
-            self._window_restore is not None
-            and not self.close_when_done
-            and self.process_running()
-            and self.geometry is not None
-        ):
+            self.capture = None
+        if self._window_restore is not None and not close_roblox and self.process_running():
             self.clean_up(self.restore_window, "Window restore failed")
+        self._window_restore = None
         if self._display_awake:
             self.clean_up(pc_settings.release_display_awake, "Power cleanup failed")
             self._display_awake = False
+        self._tidying_up = False
+
+    def let_go_of_roblox(self) -> None:
         if self.roblox_handle:
             ctypes.windll.kernel32.CloseHandle(self.roblox_handle)
             self.roblox_handle = None
@@ -407,9 +407,9 @@ class RobloxSession(DailyPanel):
             raise RuntimeError("Roblox is still running after the close request")
         self.log("Roblox force-closed" if forced else "Roblox closed")
 
-    def close_then_restore_audio(self) -> None:
+    def close_then_restore_audio(self, close_roblox: bool) -> None:
         """Keep Roblox muted through shutdown, while still restoring every session."""
-        if self.close_when_done:
+        if close_roblox:
             try:
                 self.close_roblox()
             except (Exception, KeyboardInterrupt) as error:

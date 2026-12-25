@@ -149,7 +149,8 @@ class DBOGRunner(RobloxSession, SlotClaimer):
             self.skip_the_rest("Run stopped before this slot could be attempted", include_current=True)
             self.log(f"RUN FAILED — {detail}")
         finally:
-            self.put_everything_back()
+            self.put_everything_back(close_roblox=self.close_when_done)
+            self.let_go_of_roblox()
             self.release_run_mutex()
 
         report = self.make_report()

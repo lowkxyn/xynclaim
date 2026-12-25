@@ -7,23 +7,25 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import command_line, errors, paths, pc_settings, reports, roblox_window
+from xynclaim import command_line, errors, paths, pc_settings, reports, roblox_window, vision
 
 
 REAL_GEOMETRY_WAIT = roblox_window.wait_for_stable_geometry
 
 
-def test_log_sink_failure_cannot_skip_cleanup(run_environment):
+def test_log_sink_failure_cannot_skip_cleanup(run_environment, monkeypatch):
     runner = run_environment(_original_priority=0x20, _audio_restore=[("volume", False)])
     runner.server_code = "secret-code"
     runner._log = mock.Mock(side_effect=OSError("cannot log secret-code"))
     runner.log = claimer.DBOGRunner.log.__get__(runner)
     runner.close_then_restore_audio = mock.Mock()
+    capture = mock.Mock()
+    monkeypatch.setattr(vision, "ScreenCapture", mock.Mock(return_value=capture))
 
     report = runner.run()
 
     runner.close_then_restore_audio.assert_called_once()
-    runner.capture.close.assert_called_once()
+    capture.close.assert_called_once()
     pc_settings.release_display_awake.assert_called_once()
     assert runner.roblox_handle is None and runner.run_mutex is None
     reports.save_report.assert_called_once()

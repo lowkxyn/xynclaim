@@ -1538,18 +1538,14 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
     def test_close_when_done_closes_before_audio_restore(self):
         events: list[str] = []
-        runner = bare_runner(
-            close_when_done=True,
-            _audio_restore=[("session", False)],
-            errors=[],
-        )
+        runner = bare_runner(_audio_restore=[("session", False)], errors=[])
         runner.close_roblox = mock.MagicMock(side_effect=lambda: events.append("close"))
         with mock.patch.object(
             pc_settings,
             "restore_process_audio",
             side_effect=lambda _states: events.append("restore"),
         ):
-            runner.close_then_restore_audio()
+            runner.close_then_restore_audio(close_roblox=True)
 
         self.assertEqual(events, ["close", "restore"])
         self.assertEqual(runner._audio_restore, [])
