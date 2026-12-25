@@ -1,27 +1,25 @@
-"""One run, start to finish: open Roblox, take each slot in turn, put everything back."""
+"""One run, start to finish: open Roblox, take each slot in turn, put everything back.
+
+Where the steps are:
+  roblox_session.py  open Roblox, close it, put the PC back how it was
+  slot_plan.py       which slots are left, and whether today is the day to claim one
+  slot_claimer.py    one slot: open its server, read the panel, claim, go back
+  daily_panel.py     read the Daily Rewards panel and press Claim
+  menus.py           get from one DBOG screen to another
+  game_screen.py     look, click and wait
+"""
 from __future__ import annotations
 
-import ctypes
 import sys
 import threading
 from datetime import datetime, timezone
 from typing import Callable
 
-from xynclaim import (
-    APP_VERSION,
-    claim_state,
-    mouse_keyboard,
-    pc_settings,
-    reports,
-    roblox_window,
-    server_access,
-    vision,
-    window_size,
-)
+from xynclaim import APP_VERSION, claim_state, mouse_keyboard, reports, roblox_window, server_access, vision
 from xynclaim.errors import FocusLost, JoinCodeRejected, RunStopped, SlotHeld, SlotUnavailable
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
 from xynclaim.roblox_session import RobloxSession
-from xynclaim.roblox_window import SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
+from xynclaim.roblox_window import RobloxGeometry
 from xynclaim.slot_claimer import SlotClaimer
 from xynclaim.window_size import WindowRestore
 
@@ -105,10 +103,16 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         self.run_mutex: int | None = None
         self.results: list[SlotResult] = []
         self.errors: list[str] = []
+        self.queue = list(self.slots)  # grows if held Day 1 slots get a second visit
+        self.position = -1  # where in the queue the run is
+        # What put_everything_back has to undo.
         self._window_restore: WindowRestore | None = None
         self._shared_code_may_be_visible = False
         self._audio_restore: list[tuple[object, bool]] = []
+        self._audio_com = None
         self._original_priority: int | None = None
+        self._graphics_restore_level: int | None = None
+        self._display_awake = False
         self.mark_pending_claim = claim_state.mark_pending_claim
         # Switching away from Roblox stops the run instead of pulling Roblox back to
         # the front. Armed once window setup is done.
@@ -116,357 +120,33 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         self._focus_stop_armed = False
         self._paused_seconds = 0.0
 
-    def make_report(self, started_utc: datetime, started: float) -> RunReport:
-        if self.server_code:
-            self.errors = [server_access.redact_secret(error, self.server_code) for error in self.errors]
-            for result in self.results:
-                result.detail = server_access.redact_secret(result.detail, self.server_code)
-        return RunReport(
-            app_version=APP_VERSION,
-            started_utc=started_utc.isoformat(),
-            finished_utc=datetime.now(timezone.utc).isoformat(),
-            total_seconds=round(self.clock() - started, 2),
-            access_mode=self.access_mode,
-            server_profile=self.server_profile,
-            configured_slot_count=self.configured_slot_count,
-            slots=self.results,
-            errors=self.errors,
-        )
-
     def run(self) -> RunReport:
         self.sync_day_one_seen = set()
-        sync_slots = {slot for slot in self.slots
-                      if getattr(self, "slot_mismatch_policies", {}).get(slot) == "sync"}
-        work_slots = list(self.slots)
-        index = -1
-
-        def record_result(result: SlotResult) -> None:
-            for result_index, previous in enumerate(self.results):
-                if previous.slot == result.slot:
-                    self.results[result_index] = result
-                    return
-            self.results.append(result)
-
-        def record_pending_revisits(detail: str, include_current: bool = False) -> None:
-            start = max(len(self.slots), index if include_current else index + 1)
-            for pending_slot in work_slots[start:]:
-                if any(result.slot == pending_slot and result.status != "held"
-                       for result in self.results):
-                    continue
-                record_result(SlotResult(pending_slot, "not_attempted", None, 0.0, detail=detail))
-
+        self.queue, self.position = list(self.slots), -1
         roblox_window.ensure_default_desktop()
-        started = self.clock()
-        started_utc = datetime.now(timezone.utc)
-        display_awake = False
-        audio_com = None
+        self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
         try:
             self.check_stopped()
             self.acquire_run_mutex()
-            pc_settings.keep_display_awake()
-            display_awake = True
-            already_running = self.ensure_roblox_window()
-            if self.geometry is None:
-                raise RuntimeError("Roblox window geometry is unavailable")
-            self.geometry = roblox_window.wait_for_stable_geometry(
-                self.geometry.hwnd, cancel_check=self.check_stopped
-            )
-            self.attach_roblox_process(self.geometry)
-            self.input.set_geometry(self.geometry)
-            if not roblox_window.focus_roblox(self.geometry.hwnd):
-                raise RuntimeError("Couldn't focus Roblox before window setup")
-            self.geometry, self._window_restore = window_size.prepare_roblox_window(
-                self.geometry,
-                self.input,
-                self.normal_input_guard,
-                getattr(self, "run_display", "current"),
-                rollback_guard=self.require_focus,
-            )
-            self.geometry = roblox_window.wait_for_stable_geometry(
-                self.geometry.hwnd, cancel_check=self.check_stopped
-            )
-            self.attach_roblox_process(self.geometry)
-            if (self.geometry.width, self.geometry.height) != (SCREEN_WIDTH, SCREEN_HEIGHT):
-                raise RuntimeError(
-                    f"Roblox client must be {SCREEN_WIDTH}x{SCREEN_HEIGHT}, got "
-                    f"{self.geometry.width}x{self.geometry.height}"
-                )
-            if not roblox_window.focus_roblox(self.geometry.hwnd):
-                raise RuntimeError("Couldn't restore Roblox focus after window setup")
-            self.input.set_geometry(self.geometry)
-            self.capture = vision.ScreenCapture(self.geometry)
-            if getattr(self, "mute_roblox", False):
-                import comtypes
-
-                comtypes.CoInitialize()
-                audio_com = comtypes
-            if getattr(self, "mute_roblox", False) or getattr(
-                self, "low_cpu_priority", False
-            ):
-                self.apply_run_environment()
-            self._focus_stop_armed = getattr(self, "stop_on_focus_loss", False)
-            self.finish_launch(already_running)
-            if getattr(self, "low_graphics", False) or pc_settings.load_graphics_note() is not None:
-                # A leftover note means an earlier run died at bar 1: lower (a no-op)
-                # so this run's cleanup raises it back to the player's level.
-                self.lower_graphics_in_game()
-            for index, slot in enumerate(work_slots):
-                self.check_stopped()
-                slot_started = self.clock()
-                try:
-                    result = self.process_slot(slot)
-                except RunStopped:
-                    raise
-                except PostClaimNavigationFailed as error:
-                    result = error.result
-                    detail = str(error)
-                    record_result(result)
-                    if self.capture is not None:
-                        try:
-                            diagnostic = self.save_diagnostic(
-                                self.screenshot(), f"slot_{slot}_post_result_navigation"
-                            )
-                            detail += f"; diagnostic: {diagnostic.name}"
-                        except (Exception, KeyboardInterrupt):
-                            pass
-                    self.errors.append(f"Slot {slot}: {detail}")
-                    self.log(f"Slot {slot}: RESULT PRESERVED — {detail}")
-                    self.append_unattempted(
-                        "Run stopped after post-result navigation failed"
-                    )
-                    record_pending_revisits("Run failed before the Day 1 revisit")
-                    break
-                except SlotUnavailable as error:
-                    detail = str(error)
-                    self.log(f"Slot {slot}: not available — {detail}")
-                    record_result(
-                        SlotResult(
-                            slot=slot,
-                            status="slot_missing",
-                            day=None,
-                            seconds=round(self.clock() - slot_started, 2),
-                            detail=detail,
-                        )
-                    )
-                    continue
-                except SlotHeld as error:
-                    detail = str(error)
-                    self.log(f"Slot {slot}: HELD — {detail}")
-                    record_result(
-                        SlotResult(
-                            slot=slot,
-                            status="held",
-                            day=error.day,
-                            seconds=round(self.clock() - slot_started, 2),
-                            detail=detail,
-                        )
-                    )
-                    try:
-                        self.return_to_main_menu()
-                    except (RunStopped, KeyboardInterrupt):
-                        raise
-                    except Exception as error:
-                        detail = f"Slot {slot}: held-result navigation failed: {type(error).__name__}: {error}"
-                        self.errors.append(detail)
-                        self.log(detail)
-                        self.append_unattempted("Navigation failed after a held slot")
-                        record_pending_revisits("Run failed before the Day 1 revisit")
-                        break
-                    continue
-                except JoinCodeRejected as error:
-                    detail = str(error)
-                    self.log(f"Slot {slot}: SERVER CODE REJECTED — {detail}")
-                    self.errors.append(f"Slot {slot}: {detail}")
-                    record_result(
-                        SlotResult(
-                            slot=slot,
-                            status="server_code_invalid",
-                            day=None,
-                            seconds=round(self.clock() - slot_started, 2),
-                            detail=detail,
-                        )
-                    )
-                    for pending_slot in work_slots[index + 1 :]:
-                        record_result(
-                            SlotResult(
-                                slot=pending_slot,
-                                status="not_attempted",
-                                day=None,
-                                seconds=0.0,
-                                detail="The selected server access was rejected",
-                            )
-                        )
-                    break
-                except FocusLost as error:
-                    detail = str(error)
-                    self.log(f"Slot {slot}: STOPPED SAFELY — {detail}")
-                    self.errors.append(f"Slot {slot}: {detail}")
-                    record_result(
-                        SlotResult(
-                            slot=slot,
-                            status="failed",
-                            day=None,
-                            seconds=round(self.clock() - slot_started, 2),
-                            detail=detail,
-                        )
-                    )
-                    self.append_unattempted("Run stopped after Roblox lost focus")
-                    record_pending_revisits("Run failed before the Day 1 revisit")
-                    break
-                except Exception as error:
-                    detail = f"{type(error).__name__}: {error}"
-                    if self.capture is not None:
-                        try:
-                            diagnostic = self.save_diagnostic(
-                                self.screenshot(), f"slot_{slot}_failure"
-                            )
-                            detail += f"; diagnostic: {diagnostic.name}"
-                        except Exception:
-                            pass
-                    self.log(f"Slot {slot}: FAILED — {detail}")
-                    self.errors.append(f"Slot {slot}: {detail}")
-                    record_result(
-                        SlotResult(
-                            slot=slot,
-                            status="failed",
-                            day=None,
-                            seconds=round(self.clock() - slot_started, 2),
-                            detail=detail,
-                        )
-                    )
-                    for pending_slot in work_slots[index + 1 :]:
-                        record_result(
-                            SlotResult(
-                                slot=pending_slot,
-                                status="not_attempted",
-                                day=None,
-                                seconds=0.0,
-                                detail=("Run failed before the Day 1 revisit" if index >= len(self.slots)
-                                        else "Run stopped after an unrecognized or unsafe game state"),
-                            )
-                        )
-                    break
-                else:
-                    record_result(result)
-                    remaining = len(work_slots) - index - 1
-                    self.log(f"Slot {slot}: complete ({remaining} remaining)")
-                finally:
-                    if self.results:
-                        reports.save_partial_report(self.make_report(started_utc, started))
-                    if (index == len(self.slots) - 1 and sync_slots
-                            and sync_slots <= self.sync_day_one_seen and not self.errors
-                            and all(any(result.slot == selected and result.day == 1
-                                        and result.status in {"held", "claimed_verified", "claimed_unverified"}
-                                        for result in self.results) for selected in sync_slots)):
-                        # Revisit only Day 1 holds, using the same safety and reporting path.
-                        work_slots.extend(result.slot for result in self.results
-                                          if result.slot in sync_slots and result.status == "held"
-                                          and result.day == 1)
+            self.open_game()
+            self.visit_slots()
         except (RunStopped, KeyboardInterrupt):
             self.stop_event.set()
             self.errors.append("Run stopped by user")
-            self.append_unattempted("Run stopped by user")
-            record_pending_revisits("Run stopped before the Day 1 revisit", include_current=True)
+            self.skip_the_rest(
+                "Run stopped by user", "Run stopped before the Day 1 revisit", include_current=True
+            )
             self.log("Run stopped")
         except Exception as error:
             detail = f"{type(error).__name__}: {error}"
             self.errors.append(detail)
-            self.append_unattempted("Run stopped before this slot could be attempted")
-            record_pending_revisits("Run failed before the Day 1 revisit", include_current=True)
+            self.skip_the_rest("Run stopped before this slot could be attempted", include_current=True)
             self.log(f"RUN FAILED — {detail}")
         finally:
-            # Cleanup still needs Roblox in front to tidy up, so it takes focus back.
-            self._focus_stop_armed = False
-            if getattr(self, "_original_priority", None) is not None and self.roblox_handle:
-                try:
-                    if not ctypes.windll.kernel32.SetPriorityClass(
-                        self.roblox_handle, self._original_priority
-                    ):
-                        raise RuntimeError("Windows refused the priority restore")
-                    self.log("Restored Roblox CPU priority")
-                except Exception as error:
-                    detail = f"CPU priority restore failed: {type(error).__name__}: {error}"
-                    self.errors.append(detail)
-                    self.log(detail)
-                self._original_priority = None
-            if getattr(self, "_shared_code_may_be_visible", False):
-                try:
-                    self.clear_visible_shared_code()
-                except Exception as error:
-                    detail = (
-                        "Shared-code field cleanup could not be confirmed: "
-                        f"{type(error).__name__}: {error}"
-                    )
-                    self.errors.append(detail)
-                    self.log(detail)
-            if getattr(self, "_graphics_restore_level", None) and self.process_running():
-                # Before any close: Roblox saves graphics at shutdown, so it keeps the restored level.
-                try:
-                    self.require_focus()
-                    self.restore_graphics_in_game()
-                except Exception as error:
-                    detail = (
-                        f"Graphics restore failed ({type(error).__name__}: {error}); "
-                        "the next run puts it back, or press F10 in Roblox"
-                    )
-                    self.errors.append(detail)
-                    self.log(detail)
-            # Close before restoring audio when requested. Otherwise shutdown can
-            # emit a brief unmuted burst between restoration and process exit.
-            try:
-                self.close_then_restore_audio()
-            finally:
-                if audio_com is not None:
-                    try:
-                        audio_com.CoUninitialize()
-                    except Exception as error:
-                        detail = f"Audio COM cleanup failed: {type(error).__name__}: {error}"
-                        self.errors.append(detail)
-                        self.log(detail)
-            if not self.close_when_done and self.process_running():
-                # Default: the last slot ends on the main menu, ready to play.
-                self.log("Leaving Roblox open")
-            if self.capture is not None:
-                try:
-                    self.capture.close()
-                except Exception as error:
-                    detail = f"Capture cleanup failed: {type(error).__name__}: {error}"
-                    self.errors.append(detail)
-                    self.log(detail)
-            if (
-                self._window_restore is not None
-                and not self.close_when_done
-                and self.process_running()
-                and self.geometry is not None
-            ):
-                try:
-                    window_size.restore_roblox_window(
-                        self._window_restore,
-                        self.geometry,
-                        self.input,
-                        self.require_focus,
-                    )
-                    self.log("Restored the original Roblox window")
-                except Exception as error:
-                    detail = f"Window restore failed: {type(error).__name__}: {error}"
-                    self.errors.append(detail)
-                    self.log(detail)
-            if display_awake:
-                try:
-                    pc_settings.release_display_awake()
-                except Exception as error:
-                    detail = f"Power cleanup failed: {type(error).__name__}: {error}"
-                    self.errors.append(detail)
-                    self.log(detail)
-            if self.roblox_handle:
-                ctypes.windll.kernel32.CloseHandle(self.roblox_handle)
-                self.roblox_handle = None
-            if self.run_mutex:
-                ctypes.windll.kernel32.ReleaseMutex(self.run_mutex)
-                ctypes.windll.kernel32.CloseHandle(self.run_mutex)
-                self.run_mutex = None
+            self.put_everything_back()
+            self.release_run_mutex()
 
-        report = self.make_report(started_utc, started)
+        report = self.make_report()
         try:
             reports.save_report(report)
         except OSError as error:
@@ -474,6 +154,114 @@ class DBOGRunner(RobloxSession, SlotClaimer):
             report.errors.append(message)
             self.log(message)
         return report
+
+    def visit_slots(self) -> None:
+        """Take the slots one by one. The queue can grow: see plan_second_visits."""
+        while self.position + 1 < len(self.queue):
+            self.position += 1
+            self.check_stopped()
+            try:
+                can_carry_on = self.attempt_slot(self.queue[self.position])
+            finally:
+                if self.results:
+                    reports.save_partial_report(self.make_report())
+                self.plan_second_visits()
+            if not can_carry_on:
+                return
+
+    def attempt_slot(self, slot: int) -> bool:
+        """Do one slot and write down how it went. False means the run has to end here."""
+        began = self.clock()
+
+        def record(status: str, detail: str, day: int | None = None) -> None:
+            seconds = round(self.clock() - began, 2)
+            self.record_result(SlotResult(slot, status, day, seconds, detail=detail))
+
+        try:
+            result = self.process_slot(slot)
+        except RunStopped:
+            raise
+        except PostClaimNavigationFailed as error:
+            self.record_result(error.result)
+            detail = str(error) + self.picture_of_failure(
+                f"slot_{slot}_post_result_navigation", ignored=(Exception, KeyboardInterrupt)
+            )
+            self.errors.append(f"Slot {slot}: {detail}")
+            self.log(f"Slot {slot}: RESULT PRESERVED — {detail}")
+            self.skip_the_rest("Run stopped after post-result navigation failed")
+            return False
+        except SlotUnavailable as error:
+            self.log(f"Slot {slot}: not available — {error}")
+            record("slot_missing", str(error))
+            return True
+        except SlotHeld as error:
+            self.log(f"Slot {slot}: HELD — {error}")
+            record("held", str(error), error.day)
+            return self.leave_held_slot(slot)
+        except JoinCodeRejected as error:
+            self.log(f"Slot {slot}: SERVER CODE REJECTED — {error}")
+            self.errors.append(f"Slot {slot}: {error}")
+            record("server_code_invalid", str(error))
+            rejected = "The selected server access was rejected"
+            self.skip_the_rest(rejected, rejected)
+            return False
+        except FocusLost as error:
+            self.log(f"Slot {slot}: STOPPED SAFELY — {error}")
+            self.errors.append(f"Slot {slot}: {error}")
+            record("failed", str(error))
+            self.skip_the_rest("Run stopped after Roblox lost focus")
+            return False
+        except Exception as error:
+            detail = f"{type(error).__name__}: {error}" + self.picture_of_failure(f"slot_{slot}_failure")
+            self.log(f"Slot {slot}: FAILED — {detail}")
+            self.errors.append(f"Slot {slot}: {detail}")
+            record("failed", detail)
+            self.skip_the_rest("Run stopped after an unrecognized or unsafe game state")
+            return False
+        self.record_result(result)
+        remaining = len(self.queue) - self.position - 1
+        self.log(f"Slot {slot}: complete ({remaining} remaining)")
+        return True
+
+    def leave_held_slot(self, slot: int) -> bool:
+        """A held slot is still in its server. Go back to the menu for the next one."""
+        try:
+            self.return_to_main_menu()
+        except RunStopped:
+            raise
+        except Exception as error:
+            detail = f"Slot {slot}: held-result navigation failed: {type(error).__name__}: {error}"
+            self.errors.append(detail)
+            self.log(detail)
+            self.skip_the_rest("Navigation failed after a held slot")
+            return False
+        return True
+
+    def picture_of_failure(self, name: str, ignored: type | tuple = Exception) -> str:
+        """Save what was on screen, and return a note that names the file."""
+        if self.capture is None:
+            return ""
+        try:
+            return f"; diagnostic: {self.save_diagnostic(self.screenshot(), name).name}"
+        except ignored:
+            return ""
+
+    def make_report(self) -> RunReport:
+        if self.server_code:
+            self.errors = [server_access.redact_secret(error, self.server_code) for error in self.errors]
+            for result in self.results:
+                result.detail = server_access.redact_secret(result.detail, self.server_code)
+        return RunReport(
+            app_version=APP_VERSION,
+            started_utc=self.started_utc.isoformat(),
+            finished_utc=datetime.now(timezone.utc).isoformat(),
+            total_seconds=round(self.clock() - self.started, 2),
+            access_mode=self.access_mode,
+            server_profile=self.server_profile,
+            configured_slot_count=self.configured_slot_count,
+            slots=self.results,
+            errors=self.errors,
+        )
 
 
 if __name__ == "__main__":

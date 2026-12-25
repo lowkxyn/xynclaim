@@ -20,11 +20,52 @@ class SlotPlan:
     from last time.
     """
 
+    # The results
+
+    def record_result(self, result: SlotResult) -> None:
+        """Add a slot's result. A second visit replaces the first one's."""
+        for index, previous in enumerate(self.results):
+            if previous.slot == result.slot:
+                self.results[index] = result
+                return
+        self.results.append(result)
+
     def append_unattempted(self, detail: str) -> None:
         recorded = {result.slot for result in self.results}
         for slot in self.slots:
             if slot not in recorded:
                 self.results.append(SlotResult(slot, "not_attempted", None, 0.0, detail=detail))
+
+    # Second visits: "sync" slots that were held on Day 1 before the others got there
+
+    def plan_second_visits(self) -> None:
+        """After the last slot, queue the Day 1 holds again if every sync slot is on Day 1."""
+        sync_slots = {slot for slot in self.slots if self.slot_mismatch_policies.get(slot) == "sync"}
+        if self.position != len(self.slots) - 1 or not sync_slots or self.errors:
+            return
+        on_day_one = {
+            result.slot for result in self.results
+            if result.day == 1 and result.status in {"held", "claimed_verified", "claimed_unverified"}
+        }
+        if sync_slots <= self.sync_day_one_seen and sync_slots <= on_day_one:
+            self.queue.extend(
+                result.slot for result in self.results
+                if result.slot in sync_slots and result.status == "held" and result.day == 1
+            )
+
+    def skip_second_visits(self, detail: str, include_current: bool = False) -> None:
+        first = self.position if include_current else self.position + 1
+        for slot in self.queue[max(len(self.slots), first):]:
+            if any(result.slot == slot and result.status != "held" for result in self.results):
+                continue
+            self.record_result(SlotResult(slot, "not_attempted", None, 0.0, detail=detail))
+
+    def skip_the_rest(
+        self, detail: str, second_visits: str = "Run failed before the Day 1 revisit", include_current: bool = False
+    ) -> None:
+        """The run ends early: write down why each slot still to come wasn't done."""
+        self.append_unattempted(detail)
+        self.skip_second_visits(second_visits, include_current)
 
     # Should this slot be claimed today?
 

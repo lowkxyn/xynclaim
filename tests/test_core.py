@@ -61,7 +61,10 @@ def bare_runner(**attrs):
         _window_restore=None,
         _shared_code_may_be_visible=False,
         _audio_restore=[],
+        _audio_com=None,
         _original_priority=None,
+        _graphics_restore_level=None,
+        _display_awake=False,
         _focus_stop_armed=False,
         _paused_seconds=0.0,
     ) | attrs

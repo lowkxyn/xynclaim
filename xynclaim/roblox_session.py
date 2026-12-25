@@ -7,16 +7,141 @@ import subprocess
 import time
 from ctypes import wintypes
 from datetime import datetime, timezone
+from typing import Callable
 
-from xynclaim import APP_NAME, paths, pc_settings, roblox_window
+from xynclaim import APP_NAME, paths, pc_settings, roblox_window, vision, window_size
 from xynclaim.errors import FocusLost
 from xynclaim.menus import MAIN_MENU_TIMEOUT, MENU_TRAVEL_TAB, TRAVEL_MAIN_MENU, Menus
 from xynclaim.pc_settings import GRAPHICS_BARS
-from xynclaim.roblox_window import GAME_URI, RobloxGeometry
+from xynclaim.roblox_window import GAME_URI, SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 
 class RobloxSession(Menus):
     """Everything around the claiming: starting, settings, closing."""
+
+    # Before the first slot
+
+    def open_game(self) -> None:
+        """Get Roblox open, sized, quiet and on DBOG's main menu."""
+        pc_settings.keep_display_awake()
+        self._display_awake = True
+        already_running = self.ensure_roblox_window()
+        self.size_window()
+        self.capture = vision.ScreenCapture(self.geometry)
+        self.quieten_roblox()
+        # From here on, switching to another app stops the run.
+        self._focus_stop_armed = self.stop_on_focus_loss
+        self.finish_launch(already_running)
+        if self.low_graphics or pc_settings.load_graphics_note() is not None:
+            # A leftover note means an earlier run died at bar 1: lower (a no-op)
+            # so this run's cleanup raises it back to the player's level.
+            self.lower_graphics_in_game()
+
+    def size_window(self) -> None:
+        """Make the game area exactly 1920x1080. Every click and picture relies on that."""
+        if self.geometry is None:
+            raise RuntimeError("Roblox window geometry is unavailable")
+        self.wait_until_window_settles()
+        self.input.set_geometry(self.geometry)
+        if not roblox_window.focus_roblox(self.geometry.hwnd):
+            raise RuntimeError("Couldn't focus Roblox before window setup")
+        self.geometry, self._window_restore = window_size.prepare_roblox_window(
+            self.geometry,
+            self.input,
+            self.normal_input_guard,
+            self.run_display,
+            rollback_guard=self.require_focus,
+        )
+        self.wait_until_window_settles()
+        if (self.geometry.width, self.geometry.height) != (SCREEN_WIDTH, SCREEN_HEIGHT):
+            raise RuntimeError(
+                f"Roblox client must be {SCREEN_WIDTH}x{SCREEN_HEIGHT}, got "
+                f"{self.geometry.width}x{self.geometry.height}"
+            )
+        if not roblox_window.focus_roblox(self.geometry.hwnd):
+            raise RuntimeError("Couldn't restore Roblox focus after window setup")
+        self.input.set_geometry(self.geometry)
+
+    def wait_until_window_settles(self) -> None:
+        self.geometry = roblox_window.wait_for_stable_geometry(
+            self.geometry.hwnd, cancel_check=self.check_stopped
+        )
+        self.attach_roblox_process(self.geometry)
+
+    def quieten_roblox(self) -> None:
+        """Mute Roblox and lower its CPU priority, if the settings ask for it."""
+        if self.mute_roblox:
+            import comtypes
+
+            comtypes.CoInitialize()
+            self._audio_com = comtypes
+        if self.mute_roblox or self.low_cpu_priority:
+            self.apply_run_environment()
+
+    # After the last slot, however the run ended
+
+    def put_everything_back(self) -> None:
+        """Undo what open_game changed on the PC, and close Roblox if asked to."""
+        # This needs Roblox in front to tidy up, so it takes focus back.
+        self._focus_stop_armed = False
+        if self._original_priority is not None and self.roblox_handle:
+            self.clean_up(self.restore_priority, "CPU priority restore failed")
+            self._original_priority = None
+        if self._shared_code_may_be_visible:
+            self.clean_up(self.clear_visible_shared_code, "Shared-code field cleanup could not be confirmed")
+        if self._graphics_restore_level and self.process_running():
+            # Before any close: Roblox saves graphics at shutdown, so it keeps the restored level.
+            self.clean_up(
+                self.restore_graphics_in_game, "Graphics restore failed",
+                advice="the next run puts it back, or press F10 in Roblox",
+            )
+        # Close before restoring audio when requested. Otherwise shutdown can
+        # emit a brief unmuted burst between restoration and process exit.
+        try:
+            self.close_then_restore_audio()
+        finally:
+            if self._audio_com is not None:
+                self.clean_up(self._audio_com.CoUninitialize, "Audio COM cleanup failed")
+                self._audio_com = None
+        if not self.close_when_done and self.process_running():
+            # Default: the last slot ends on the main menu, ready to play.
+            self.log("Leaving Roblox open")
+        if self.capture is not None:
+            self.clean_up(self.capture.close, "Capture cleanup failed")
+        if (
+            self._window_restore is not None
+            and not self.close_when_done
+            and self.process_running()
+            and self.geometry is not None
+        ):
+            self.clean_up(self.restore_window, "Window restore failed")
+        if self._display_awake:
+            self.clean_up(pc_settings.release_display_awake, "Power cleanup failed")
+            self._display_awake = False
+        if self.roblox_handle:
+            ctypes.windll.kernel32.CloseHandle(self.roblox_handle)
+            self.roblox_handle = None
+
+    def clean_up(self, step: Callable[[], None], problem: str, advice: str = "") -> None:
+        """Do one clean-up step. If it fails, write that down so the others still run."""
+        try:
+            step()
+        except Exception as error:
+            reason = f"{type(error).__name__}: {error}"
+            detail = f"{problem} ({reason}); {advice}" if advice else f"{problem}: {reason}"
+            self.errors.append(detail)
+            self.log(detail)
+
+    def restore_priority(self) -> None:
+        if not ctypes.windll.kernel32.SetPriorityClass(self.roblox_handle, self._original_priority):
+            raise RuntimeError("Windows refused the priority restore")
+        self.log("Restored Roblox CPU priority")
+
+    def restore_window(self) -> None:
+        window_size.restore_roblox_window(self._window_restore, self.geometry, self.input, self.require_focus)
+        self.log("Restored the original Roblox window")
+
+    # The steps those two use
 
     def acquire_run_mutex(self) -> None:
         kernel32 = ctypes.windll.kernel32
@@ -32,6 +157,12 @@ class RobloxSession(Menus):
             f"--- {APP_NAME} run {datetime.now(timezone.utc).isoformat()} ---\n",
             encoding="utf-8",
         )
+
+    def release_run_mutex(self) -> None:
+        if self.run_mutex:
+            ctypes.windll.kernel32.ReleaseMutex(self.run_mutex)
+            ctypes.windll.kernel32.CloseHandle(self.run_mutex)
+            self.run_mutex = None
 
     @staticmethod
     def roblox_running() -> bool:
@@ -72,7 +203,7 @@ class RobloxSession(Menus):
     def apply_run_environment(self) -> None:
         if self.roblox_pid is None or self.roblox_handle is None:
             raise RuntimeError("Roblox process is unavailable for run settings")
-        if getattr(self, "low_cpu_priority", False):
+        if self.low_cpu_priority:
             priority = ctypes.windll.kernel32.GetPriorityClass(self.roblox_handle)
             if not priority:
                 raise RuntimeError("Couldn't read Roblox process priority")
@@ -80,7 +211,7 @@ class RobloxSession(Menus):
                 raise RuntimeError("Couldn't lower Roblox process priority")
             self._original_priority = int(priority)
             self.log("Roblox CPU priority lowered for this run")
-        if getattr(self, "mute_roblox", False):
+        if self.mute_roblox:
             self._audio_restore = pc_settings.mute_process_audio(self.roblox_pid)
             if self._audio_restore:
                 self.log("Roblox audio muted for this run")
@@ -212,9 +343,8 @@ class RobloxSession(Menus):
         self.log(f"Roblox graphics lowered to 1 for this run (was {level})")
 
     def restore_graphics_in_game(self) -> None:
-        level = getattr(self, "_graphics_restore_level", None)
-        if not level:
-            return
+        self.require_focus()
+        level = self._graphics_restore_level
         for _ in range(level - 1):
             self.tap("f10")
             time.sleep(0.1)
@@ -261,12 +391,10 @@ class RobloxSession(Menus):
                 detail = f"Cleanup failed: {type(error).__name__}: {error}"
                 self.errors.append(detail)
                 self.log(detail)
-        if getattr(self, "_audio_restore", None):
-            try:
-                pc_settings.restore_process_audio(self._audio_restore)
-                self.log("Restored Roblox audio")
-            except Exception as error:
-                detail = f"Audio restore failed: {type(error).__name__}: {error}"
-                self.errors.append(detail)
-                self.log(detail)
+        if self._audio_restore:
+            self.clean_up(self.restore_audio, "Audio restore failed")
             self._audio_restore = []
+
+    def restore_audio(self) -> None:
+        pc_settings.restore_process_audio(self._audio_restore)
+        self.log("Restored Roblox audio")
