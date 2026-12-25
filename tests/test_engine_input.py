@@ -4,11 +4,11 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, errors, menus, mouse_keyboard, roblox_window
+from xynclaim import claim_state, daily_panel, errors, menus, mouse_keyboard, roblox_window
 from test_core import bare_runner
 
 
-@pytest.mark.parametrize("method, args", [("click", claimer.CLAIM_BUTTON), ("tap", ("m",))])
+@pytest.mark.parametrize("method, args", [("click", daily_panel.CLAIM_BUTTON), ("tap", ("m",))])
 def test_stopped_normal_input_is_never_dispatched(method, args):
     runner = bare_runner(stop_event=threading.Event(), geometry=None, input=mock.Mock())
     runner.stop_event.set()
@@ -75,7 +75,7 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
 
     controls.user32.SendInput.side_effect = send
     with pytest.raises(errors.RunStopped):
-        runner.click(*claimer.CLAIM_BUTTON)
+        runner.click(*daily_panel.CLAIM_BUTTON)
 
     assert not any(flag & controls.MOUSEEVENTF_LEFTDOWN for flag in flags)
 
@@ -105,7 +105,7 @@ def test_partial_button_packet_releases_the_button_without_pressing_again(run_en
 
     controls.user32.SendInput.side_effect = send
     with pytest.raises(RuntimeError, match="1/2"):
-        controls.click(*claimer.CLAIM_BUTTON, mock.Mock())
+        controls.click(*daily_panel.CLAIM_BUTTON, mock.Mock())
 
     assert flags[-1] == [controls.MOUSEEVENTF_LEFTUP]
     assert sum(bool(flag & controls.MOUSEEVENTF_LEFTDOWN) for packet in flags for flag in packet) == 1
@@ -183,7 +183,7 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
     with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.click_claim_button(1, 5)
 
-    runner.click.assert_called_once_with(*claimer.CLAIM_BUTTON, before_button_send=mock.ANY)
+    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
     runner.read_claim_button.assert_called_once_with("claimed panel")
     saved = claim_state.load_claim_state()["1"]
     assert saved["claimed_day"] == 4 and claim_state.pending_claim_day(saved) == 5
@@ -207,8 +207,8 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
         runner.click_claim_button(1, 5)
 
     assert runner.click.call_args_list == [
-        mock.call(*claimer.CLAIM_BUTTON, before_button_send=mock.ANY),
-        mock.call(*claimer.CLAIM_BUTTON),
+        mock.call(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY),
+        mock.call(*daily_panel.CLAIM_BUTTON),
     ]
     runner.read_claim_button.assert_called_once_with("daily")
     assert claim_state.pending_claim_day(claim_state.load_claim_state()["1"]) == 5

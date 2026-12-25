@@ -14,6 +14,7 @@ from xynclaim import engine as claimer
 from xynclaim import (
     APP_NAME,
     claim_state,
+    daily_panel,
     errors,
     menus,
     mouse_keyboard,
@@ -1051,7 +1052,7 @@ class SafeNavigationTests(unittest.TestCase):
             self.assertEqual(runner.click_claim_button(1, 5, lambda frame: events.append("validated")), "daily")
         self.assertEqual(events, ["panel", "validated", "pending", "click"])
         runner.mark_pending_claim.assert_called_once_with(1, 5)
-        runner.click.assert_called_once_with(*claimer.CLAIM_BUTTON, before_button_send=mock.ANY)
+        runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
 
     def test_no_pending_marker_or_claim_when_daily_source_disappeared(self):
         runner = bare_runner()
@@ -1422,7 +1423,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
         self.assertEqual(settled, "f4")
         self.assertEqual(runner.screenshot.call_count, 3)
-        self.assertGreaterEqual(clock[0], claimer.DAILY_SETTLE_MIN_DWELL)
+        self.assertGreaterEqual(clock[0], daily_panel.DAILY_SETTLE_MIN_DWELL)
 
     def test_mismatch_always_claims_visually_observed_day_with_warning(self):
         logged: list[str] = []

@@ -6,7 +6,7 @@ import cv2
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, errors, vision
+from xynclaim import claim_state, daily_panel, errors, vision
 
 
 def captured_panel(name='daily_panel_2026_claim_day1.png'):
@@ -42,7 +42,7 @@ def test_claimed_button_has_no_claim_day_and_panel_stays_open():
 
 def test_unreadable_panel_refuses_to_guess_a_day():
     frame = captured_panel()
-    for top, bottom, left, right in (claimer.CLAIM_BUTTON_TEXT_REGION, claimer.STREAK_TEXT_REGION):
+    for top, bottom, left, right in (daily_panel.CLAIM_BUTTON_TEXT_REGION, daily_panel.STREAK_TEXT_REGION):
         frame[top:bottom, left:right] = 0
     with pytest.raises(errors.UnsafeGameState, match="Couldn't read"):
         claimer.DBOGRunner.detect_claim_day(frame)
