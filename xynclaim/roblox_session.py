@@ -26,7 +26,10 @@ class RobloxSession(DailyPanel):
         """Get Roblox open, sized, quiet and on DBOG's main menu."""
         pc_settings.keep_display_awake()
         self._display_awake = True
+        used_before = self.roblox_pid
         already_running = self.ensure_roblox_window()
+        if self.roblox_pid != used_before:
+            self.opened_roblox = not already_running
         self.size_window()
         # Only now is it certain which display Roblox is on.
         self.make_room(self.geometry.hwnd)
@@ -227,9 +230,11 @@ class RobloxSession(DailyPanel):
         self.check_stopped()
         roblox_window.ensure_default_desktop()
         deadline = self.clock() + 15.0
+        # After a pause there may be a second Roblox open. The run goes on in its own one.
+        own = self.roblox_pid if self.process_running() else None
         while self.clock() < deadline:
             self.check_stopped()
-            geometry = roblox_window.find_roblox_window()
+            geometry = roblox_window.find_roblox_window(own)
             if geometry is not None:
                 self.log("Roblox is already running — attaching to it")
                 self.attach_roblox_process(geometry)
@@ -240,7 +245,7 @@ class RobloxSession(DailyPanel):
             time.sleep(0.5)
 
         self.check_stopped()
-        if roblox_window.find_roblox_window() is not None:
+        if roblox_window.find_roblox_window(own) is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
         target_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")
         if self.roblox_running():

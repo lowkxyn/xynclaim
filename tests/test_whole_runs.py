@@ -3,28 +3,7 @@ import json
 
 import pytest
 
-from fake_game import OTHER_APP, ROBLOX, TASKBAR, XYNCLAIM, FakeGame, Slot
-from xynclaim import bridge, engine
-
-
-@pytest.fixture
-def play(tmp_path):
-    games = []
-
-    def start(slots, setup=None, saved=None, game=None, **options):
-        pretend = FakeGame(slots, **(game or {}))
-        games.append(pretend)
-        pretend.install(tmp_path)
-        if saved is not None:
-            (tmp_path / "claim_state.json").write_text(json.dumps(saved), encoding="utf-8")
-        runner = engine.DBOGRunner(list(slots), pretend.log, **options)
-        if setup:
-            setup(pretend, runner)
-        return pretend, runner.run()
-
-    yield start
-    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
-        pretend.uninstall()
+from fake_game import OTHER_APP, ROBLOX, TASKBAR, XYNCLAIM, Slot
 
 
 def outcomes(report):
@@ -293,27 +272,6 @@ def test_stop_still_puts_low_graphics_back(play, tmp_path):
 
 
 # Through the app's own window
-
-
-@pytest.fixture
-def app(tmp_path):
-    games = []
-
-    def start(slots, setup=None, game=None, **config):
-        pretend = FakeGame(slots, **(game or {}))
-        games.append(pretend)
-        pretend.install(tmp_path)
-        api = bridge.XynClaimAPI(tmp_path / "settings.json")
-        if setup:
-            setup(pretend, api)
-        api.start_run({"slot_count": 12, "slots": list(slots), "access_mode": "owner"} | config)
-        api._worker.join(60)
-        assert not api._worker.is_alive()
-        return pretend, api
-
-    yield start
-    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
-        pretend.uninstall()
 
 
 def test_the_window_makes_room_and_comes_back_when_the_run_is_over(app):

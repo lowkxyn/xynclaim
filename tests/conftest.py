@@ -1,5 +1,6 @@
 import atexit
 import ctypes
+import json
 import os
 import shutil
 import tempfile
@@ -16,8 +17,9 @@ TEST_APP_DATA = tempfile.mkdtemp(prefix="xynclaim-tests-")
 os.environ["LOCALAPPDATA"] = TEST_APP_DATA
 atexit.register(shutil.rmtree, TEST_APP_DATA, ignore_errors=True)
 
-from xynclaim import paths, pc_settings, reports, roblox_window, vision, window_size
+from fake_game import FakeGame
 from test_core import bare_runner
+from xynclaim import bridge, engine, paths, pc_settings, reports, roblox_window, vision, window_size
 
 
 @pytest.fixture
@@ -84,3 +86,44 @@ def isolated_live_log(tmp_path, monkeypatch):
     # The real live log is what a running app writes and watches; tests must never append to it.
     monkeypatch.setattr(paths, "LIVE_LOG_PATH", tmp_path / "live_run.log")
     monkeypatch.setattr(paths, "WINDOW_STATE_PATH", tmp_path / "window.json")
+
+
+@pytest.fixture
+def play(tmp_path):
+    games = []
+
+    def start(slots, setup=None, saved=None, game=None, **options):
+        pretend = FakeGame(slots, **(game or {}))
+        games.append(pretend)
+        pretend.install(tmp_path)
+        if saved is not None:
+            (tmp_path / "claim_state.json").write_text(json.dumps(saved), encoding="utf-8")
+        runner = engine.DBOGRunner(list(slots), pretend.log, **options)
+        if setup:
+            setup(pretend, runner)
+        return pretend, runner.run()
+
+    yield start
+    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
+        pretend.uninstall()
+
+
+@pytest.fixture
+def app(tmp_path):
+    games = []
+
+    def start(slots, setup=None, game=None, **config):
+        pretend = FakeGame(slots, **(game or {}))
+        games.append(pretend)
+        pretend.install(tmp_path)
+        api = bridge.XynClaimAPI(tmp_path / "settings.json")
+        if setup:
+            setup(pretend, api)
+        api.start_run({"slot_count": 12, "slots": list(slots), "access_mode": "owner"} | config)
+        api._worker.join(60)
+        assert not api._worker.is_alive()
+        return pretend, api
+
+    yield start
+    for pretend in reversed(games):  # the last one in saw the first one's stand-ins
+        pretend.uninstall()

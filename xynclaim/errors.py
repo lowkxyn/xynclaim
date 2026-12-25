@@ -16,6 +16,10 @@ class RobloxClosed(RuntimeError):
     """Roblox itself is gone: closed, or it crashed."""
 
 
+class ResetPassed(Exception):
+    """The daily reset came while the run was paused. The slots that were left have missed their day."""
+
+
 class LookAgain(Exception):
     """Another window came to the front, so what the run was about to press may not be there any
     more. Raised right before the press. The click or key that was being sent catches it and

@@ -27,6 +27,8 @@ FRONT_SETTLE_SECONDS = 0.4
 # XynClaim's own window doesn't stop a run. The run waits, and goes back to Roblox by itself once
 # nobody has touched the mouse or keyboard for this long.
 IN_APP_SECONDS = 10.0
+# The same after pressing PAUSE there: it only has to finish the slot, so it doesn't keep you waiting.
+IN_APP_PAUSING_SECONDS = 1.5
 # How long another window may be in front before the run stops. Nothing is sent meanwhile.
 AWAY_SECONDS = {
     "another app": 1.5,  # a pop-up can come and go by itself
@@ -171,7 +173,7 @@ class GameScreen:
                         if self.in_the_app:
                             self.log(
                                 "Waiting while you're in XynClaim. The run carries on when you click Roblox, "
-                                f"or {IN_APP_SECONDS:.0f} seconds after you stop using the mouse and keyboard"
+                                f"or {self.in_app_seconds():.0f} seconds after you stop using the mouse and keyboard"
                             )
                     if self.in_the_app and self.seconds_until_carrying_on() > 0:
                         since = time.monotonic()
@@ -190,9 +192,11 @@ class GameScreen:
             self.make_room(self.geometry.hwnd)
             time.sleep(FRONT_SETTLE_SECONDS)
 
-    @staticmethod
-    def seconds_until_carrying_on() -> float:
-        return max(0.0, IN_APP_SECONDS - roblox_window.seconds_since_last_input())
+    def in_app_seconds(self) -> float:
+        return IN_APP_PAUSING_SECONDS if self.pause_event.is_set() else IN_APP_SECONDS
+
+    def seconds_until_carrying_on(self) -> float:
+        return max(0.0, self.in_app_seconds() - roblox_window.seconds_since_last_input())
 
     def check_roblox_is_open(self) -> None:
         # The window goes first. Roblox itself can take a few seconds more to end.

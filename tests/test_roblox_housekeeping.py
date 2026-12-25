@@ -133,7 +133,7 @@ def test_ghost_recovery_closes_only_stuck_processes(run_environment, monkeypatch
     monkeypatch.delenv("XYNCLAIM_ROBLOX_PID", raising=False)
     launch = mock.Mock()
     # No window until the fresh launch, like a ghost process that never drew one.
-    monkeypatch.setattr(roblox_window, "find_roblox_window", lambda: runner.geometry if launch.called else None)
+    monkeypatch.setattr(roblox_window, "find_roblox_window", lambda *_: runner.geometry if launch.called else None)
     monkeypatch.setattr(roblox_window, "stuck_roblox_pids", lambda: [202])
     monkeypatch.setattr(roblox_window, "launch_roblox_on_default_desktop", launch)
     kill = mock.Mock()

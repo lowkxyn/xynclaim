@@ -2,6 +2,7 @@
 
 Where the steps are:
   roblox_session.py  open Roblox, close it, put the PC back how it was
+  pausing.py         stand still between two slots, and carry on
   slot_plan.py       which slots are left, and whether today is the day to claim one
   slot_claimer.py    one slot: open its server, read the panel, claim, go back
   daily_panel.py     read the Daily Rewards panel and press Claim
@@ -16,15 +17,15 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from xynclaim import APP_VERSION, claim_state, mouse_keyboard, reports, roblox_window, server_access, vision
-from xynclaim.errors import FocusLost, JoinCodeRejected, RunStopped, SlotHeld, SlotUnavailable
+from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RunStopped, SlotHeld, SlotUnavailable
+from xynclaim.pausing import Pausing
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
-from xynclaim.roblox_session import RobloxSession
 from xynclaim.roblox_window import RobloxGeometry
 from xynclaim.slot_claimer import SlotClaimer
 from xynclaim.window_size import WindowRestore
 
 
-class DBOGRunner(RobloxSession, SlotClaimer):
+class DBOGRunner(Pausing, SlotClaimer):
     def __init__(
         self,
         slots: list[int],
@@ -46,7 +47,9 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         max_claim_day: int = 14,
         stop_on_focus_loss: bool = True,
         sequence_align_targets: dict[int, int] | None = None,
+        pause_event: threading.Event | None = None,
         make_room: Callable[[int], None] = lambda roblox: None,
+        bring_back: Callable[[], None] = lambda: None,
     ) -> None:
         self.slots = slots
         self._log = log
@@ -123,6 +126,11 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         self._tidying_up = False
         self.in_the_app = False  # waiting because you're in XynClaim's window
         self.make_room = make_room  # moves XynClaim's window off this Roblox window
+        self.bring_back = bring_back  # and this undoes it
+        self.pause_event = pause_event or threading.Event()  # set: you want a pause. Cleared: carry on
+        self.paused = False  # standing still, with the PC back to normal
+        self.pause_problem = ""  # why Resume didn't work
+        self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
         self._paused_seconds = 0.0
         self._clock_stopped_at: float | None = None
 
@@ -134,22 +142,28 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         try:
             self.check_stopped()
             self.acquire_run_mutex()
-            self.open_game()
+            self.open_game_or_pause()
             self.visit_slots()
         except (RunStopped, KeyboardInterrupt):
             self.stop_event.set()
             self.errors.append("Run stopped by user")
             self.skip_the_rest(
-                "Run stopped by user", "Run stopped before the Day 1 revisit", include_current=True
+                "Run stopped by user", "Run stopped before the Day 1 revisit", include_current=not self.paused
             )
             self.log("Run stopped")
+        except ResetPassed as error:
+            self.errors.append(str(error))
+            missed = "The daily reset passed while the run was paused"
+            self.skip_the_rest(missed, missed)
+            self.log(str(error))
         except Exception as error:
             detail = f"{type(error).__name__}: {error}"
             self.errors.append(detail)
             self.skip_the_rest("Run stopped before this slot could be attempted", include_current=True)
             self.log(f"RUN FAILED — {detail}")
         finally:
-            self.put_everything_back(close_roblox=self.close_when_done)
+            # While paused you may be playing in that Roblox.
+            self.put_everything_back(close_roblox=self.close_when_done and not self.paused)
             self.let_go_of_roblox()
             self.release_run_mutex()
 
@@ -165,6 +179,8 @@ class DBOGRunner(RobloxSession, SlotClaimer):
     def visit_slots(self) -> None:
         """Take the slots one by one. The queue can grow: see plan_second_visits."""
         while self.position + 1 < len(self.queue):
+            if self.pause_event.is_set():
+                self.pause()
             self.position += 1
             self.check_stopped()
             try:
@@ -185,13 +201,15 @@ class DBOGRunner(RobloxSession, SlotClaimer):
             self.record_result(SlotResult(slot, status, day, seconds, detail=detail))
 
         try:
-            result = self.process_slot(slot)
-        except RunStopped:
+            result = self.finish_slot(slot)
+        except (RunStopped, ResetPassed):
             raise
         except PostClaimNavigationFailed as error:
             self.record_result(error.result)
             if isinstance(error.__cause__, (RunStopped, KeyboardInterrupt)):
                 raise RunStopped from error  # stopped on the way back, which isn't a failure
+            if self.left_for_a_pause(error.__cause__):
+                return True
             detail = str(error) + self.picture_of_failure(
                 f"slot_{slot}_post_result_navigation", ignored=(Exception, KeyboardInterrupt)
             )
@@ -239,6 +257,8 @@ class DBOGRunner(RobloxSession, SlotClaimer):
         except RunStopped:
             raise
         except Exception as error:
+            if self.left_for_a_pause(error):
+                return True
             detail = f"Slot {slot}: held-result navigation failed: {type(error).__name__}: {error}"
             self.errors.append(detail)
             self.log(detail)

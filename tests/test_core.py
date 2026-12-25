@@ -72,6 +72,13 @@ def bare_runner(**attrs):
         _clock_stopped_at=None,
         in_the_app=False,
         make_room=lambda roblox: None,
+        bring_back=lambda: None,
+        pause_event=threading.Event(),
+        paused=False,
+        pause_problem="",
+        opened_roblox=False,
+        capture=None,
+        roblox_pid=None,
         roblox_handle=None,
     ) | attrs
     everything["detector"].matches.return_value = (False, 0.0)
