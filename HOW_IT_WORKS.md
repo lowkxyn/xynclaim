@@ -52,6 +52,11 @@ The **Day 1** rule claims daily until a slot shows Day 1, then holds it until ev
 Every click checks first that Roblox is the foreground window and that nothing covers the click
 point. If you click another app, the run stops safely instead of clicking blind.
 
+**Pausing** comes between two slots. The run finishes the slot it's on, does the same clean-up as at the
+end (sound, graphics, window size), and sends nothing until you press RESUME. Then it sets the game up
+again and goes to the next slot, whatever screen you left DBOG on. The time you were away doesn't count
+towards any time limit.
+
 ## Results you'll see per slot
 
 | Status | Meaning |

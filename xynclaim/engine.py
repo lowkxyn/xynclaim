@@ -109,6 +109,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.errors: list[str] = []
         self.queue = list(self.slots)  # grows if held Day 1 slots get a second visit
         self.position = -1  # where in the queue the run is
+        self.started: float | None = None
         # What put_everything_back has to undo.
         self._window_restore: WindowRestore | None = None
         self._shared_code_may_be_visible = False
@@ -129,6 +130,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.bring_back = bring_back  # and this undoes it
         self.pause_event = pause_event or threading.Event()  # set: you want a pause. Cleared: carry on
         self.paused = False  # standing still, with the PC back to normal
+        self.paused_since = 0.0
         self.pause_problem = ""  # why Resume didn't work
         self.game_ready = False  # on DBOG's menu, so the slots can start or go on
         self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
@@ -177,6 +179,10 @@ class DBOGRunner(Pausing, SlotClaimer):
             report.errors.append(message)
             self.log(message)
         return report
+
+    def seconds_so_far(self) -> float:
+        """How long the run has worked. Waiting for you doesn't count."""
+        return 0.0 if self.started is None else max(0.0, self.clock() - self.started)
 
     def visit_slots(self) -> None:
         """Take the slots one by one. The queue can grow: see plan_second_visits."""
@@ -286,7 +292,7 @@ class DBOGRunner(Pausing, SlotClaimer):
             app_version=APP_VERSION,
             started_utc=self.started_utc.isoformat(),
             finished_utc=datetime.now(timezone.utc).isoformat(),
-            total_seconds=round(self.clock() - self.started, 2),
+            total_seconds=round(self.seconds_so_far(), 2),
             access_mode=self.access_mode,
             server_profile=self.server_profile,
             configured_slot_count=self.configured_slot_count,

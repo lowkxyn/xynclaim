@@ -167,7 +167,7 @@ h2.sec::before { content: ""; width: 3px; height: 12px; flex-shrink: 0; border-r
 /* ── Buttons, keys ── */
 /* STOP only matters during a run, so it stays narrow until then. */
 .big-actions { display: grid; grid-template-columns: 1fr 120px; gap: 12px; margin-bottom: 16px; transition: grid-template-columns .3s cubic-bezier(.23,1,.32,1); }
-#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="paused"], [data-run-state="stopping"]) .big-actions { grid-template-columns: 2fr 1fr; }
+#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="pausing"], [data-run-state="paused"], [data-run-state="stopping"]) .big-actions { grid-template-columns: 2fr 1fr 1fr; }
 .big {
   border: none; border-radius: var(--radius); padding: 13px 0; font: 600 13px var(--ui); letter-spacing: normal;
   transition: all .25s cubic-bezier(.23,1,.32,1);
@@ -176,14 +176,17 @@ h2.sec::before { content: ""; width: 3px; height: 12px; flex-shrink: 0; border-r
 .big.start:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 10px 32px var(--grad-shadow); }
 .big.stop { background: rgba(24,10,14,.55); border: 1px solid color-mix(in srgb, var(--red), transparent 50%); color: var(--red); }
 .big.stop:not(:disabled):hover { background: var(--red-dim); border-color: var(--red); transform: translateY(-2px); box-shadow: 0 6px 20px rgba(248,113,113,.14); }
+.big.pause { background: rgba(255,255,255,.04); border: 1px solid var(--border-input); color: var(--text); }
+.big.pause:not(:disabled):hover { border-color: var(--accent); transform: translateY(-2px); }
+#windowFrame[data-run-state="paused"] .big.pause { background: linear-gradient(120deg, var(--grad-from), var(--grad-to)); border-color: transparent; color: #fff; }
 .big:not(:disabled):active { transform: translateY(1px) scale(.98); transition-duration: .1s; }
 .big:disabled { opacity: .48; cursor: not-allowed; box-shadow: none; }
 /* During a run START is a status label, not a button: flat so it doesn't look clickable, only its glow breathes. */
-#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="paused"], [data-run-state="stopping"]) .big.start:disabled {
+#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="pausing"], [data-run-state="paused"], [data-run-state="stopping"]) .big.start:disabled {
   opacity: 1; background: var(--bg-card); color: var(--text2); box-shadow: inset 0 0 0 1px var(--border-input);
   animation: run-pulse 2.5s ease-in-out infinite;
 }
-#windowFrame[data-run-state="paused"] .big.start { animation-play-state: paused; color: var(--amber); }
+#windowFrame[data-run-state="paused"] .big.start:disabled { animation: none; color: var(--amber); }
 @keyframes run-pulse {
   0%,100% { box-shadow: inset 0 0 0 1px var(--border-input), 0 0 0 transparent; }
   50% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent), transparent 60%), 0 0 26px color-mix(in srgb, var(--ki), transparent 80%); }
@@ -231,8 +234,8 @@ kbd { font: 500 11px var(--mono); padding: 4px 10px; background: var(--bg-input)
 .bar i { display: block; width: 0; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--ki)); box-shadow: 0 0 12px rgba(108,177,239,.35); transition: width .6s cubic-bezier(.4,0,.2,1); }
 /* While a run is active: the idle silver-to-blue gradient keeps moving as one piece (silver -> blue -> silver tiled
    at 200% and slid one full tile per loop), with a soft matching glow. The track stops clipping so the glow can spill out. */
-#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="paused"], [data-run-state="stopping"]) .bar { overflow: visible; }
-#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="paused"], [data-run-state="stopping"]) .bar i {
+#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="pausing"], [data-run-state="paused"], [data-run-state="stopping"]) .bar { overflow: visible; }
+#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="pausing"], [data-run-state="paused"], [data-run-state="stopping"]) .bar i {
   position: relative; isolation: isolate; min-width: 6%;
   background: linear-gradient(90deg, var(--accent) 0%, var(--ki) 50%, var(--accent) 100%);
   background-size: 200% 100%;
@@ -241,7 +244,7 @@ kbd { font: 500 11px var(--mono); padding: 4px 10px; background: var(--bg-input)
   animation: bar-flow 2.6s linear infinite, bar-glow 2.6s ease-in-out infinite;
 }
 /* Blurred copy of the same moving gradient, so the glow is silver where the bar is silver and blue where it's blue. */
-#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="paused"], [data-run-state="stopping"]) .bar i::before {
+#windowFrame:is([data-run-state="starting"], [data-run-state="running"], [data-run-state="pausing"], [data-run-state="paused"], [data-run-state="stopping"]) .bar i::before {
   content: ""; position: absolute; inset: -3px 0; z-index: -1; border-radius: 6px; pointer-events: none;
   background: inherit; background-size: 200% 100%;
   filter: blur(6px); opacity: .55;
@@ -460,7 +463,9 @@ body.compact .window { display: none; }
 .pill-segs i.bad { background: var(--bad); }
 .pill-time { color: var(--text2); font-size: 12px; }
 .pill-stop { font: 700 12px var(--ui); color: var(--red); background: rgba(24,10,14,.55); border: 1px solid color-mix(in srgb, var(--red), transparent 50%); border-radius: 8px; padding: 5px 12px; transition: all .2s; }
-.pill-stop:not(:disabled):hover { background: var(--red-dim); border-color: var(--red); }
+.pill-pause { color: var(--text); background: rgba(255,255,255,.04); border-color: var(--border-input); }
+.pill-pause:not(:disabled):hover { background: rgba(255,255,255,.08); border-color: var(--accent); }
+.pill-stop:not(.pill-pause):not(:disabled):hover { background: var(--red-dim); border-color: var(--red); }
 .pill-stop:disabled { opacity: .4; }
 .pill-exp { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 8px; background: rgba(255,255,255,.04); border: 1px solid var(--border-input); color: var(--text2); transition: all .2s; }
 .pill-exp:hover { color: var(--text); border-color: var(--accent); }

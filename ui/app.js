@@ -32,7 +32,8 @@
     progress: 0,
     ticker: "",
     elapsed: "00:00",
-    pausedReason: "",
+    whatNext: "",
+    pauseHotkey: "",
     // The last run error stays on screen until the next start, after the backend has cleared it.
     runError: "",
     hotkey: "",
@@ -255,6 +256,11 @@
         tag = "Held";
         text = heldShort(result.detail);
         title = heldReason(result.detail);
+      } else if (result.status === "no_daily") {
+        kind = "held";
+        tag = "No daily";
+        text = "Nothing to claim";
+        title = result.detail || "";
       } else {
         kind = "bad";
         tag = "Issue";
@@ -363,9 +369,10 @@
     const run = runState();
     const statusText = String(state.status).replaceAll("_", " ");
     const results = state.report?.slots ?? [];
-    $("#pillText").textContent = run === "running"
-      ? (state.currentSlot ? `Slot ${state.currentSlot} · ${statusText}` : statusText)
+    $("#pillText").textContent = state.running && run !== "stopping" && state.whatNext ? state.whatNext
+      : run === "running" ? (state.currentSlot ? `Slot ${state.currentSlot} · ${statusText}` : statusText)
       : runText(run);
+    $("#pillText").title = $("#pillText").textContent;
     $("#pillDot").className = `dot pywebview-drag-region ${RUN_DOTS[run]}`;
     $("#pillStop").disabled = !state.running || run === "stopping";
     $("#pillStop").textContent = run === "stopping" ? "Stopping…" : "Stop";
@@ -374,7 +381,7 @@
     $("#pillSegs").replaceChildren(...slots.map((slot, index) => {
       const result = results.find((entry) => entry.slot === slot);
       let kind = "";
-      if (result) kind = claimed(result.status) ? "ok" : "bad";
+      if (result) kind = claimed(result.status) ? "ok" : ["held", "no_daily"].includes(result.status) ? "" : "bad";
       else if (state.running && index < currentIndex) kind = "ok";
       else if (state.running && slot === state.currentSlot) kind = "live";
       return h("i", { class: kind, title: `Slot ${slot}` });
@@ -405,7 +412,7 @@
   const runState = () => {
     if (state.running) {
       if (state.status === "stopping") return "stopping";
-      if (state.status === "paused") return "paused";
+      if (state.status === "paused" || state.status === "pausing") return state.status;
       if (state.status === "starting" || state.status === "idle") return "starting";
       return "running";
     }
@@ -413,26 +420,48 @@
     const finished = { complete: "done", needs_attention: "attention", failed: "failed" }[state.status];
     return finished ?? (state.report ? "done" : "idle");
   };
-  const RUN_DOTS = { idle: "idle", starting: "live", running: "live", paused: "warn", stopping: "live", done: "", attention: "warn", failed: "bad" };
-  const START_LABELS = { starting: "STARTING…", running: "CLAIMING…", paused: "PAUSED", stopping: "STOPPING…" };
+  const RUN_DOTS = { idle: "idle", starting: "live", running: "live", pausing: "live", paused: "warn", stopping: "live", done: "", attention: "warn", failed: "bad" };
+  const START_LABELS = { starting: "STARTING…", running: "CLAIMING…", pausing: "PAUSING…", paused: "PAUSED", stopping: "STOPPING…" };
+  const PAUSE_LABELS = { pausing: "KEEP GOING", paused: "RESUME" };
 
   const runSummary = () => {
     const results = state.report?.slots ?? [];
     const ok = results.filter((slot) => claimed(slot.status)).length;
     const held = results.filter((slot) => slot.status === "held").length;
-    const issues = results.length - ok - held;
-    return `${ok} claimed${issues ? `, ${plural(issues, "issue")}` : ""}${held ? `, ${held} held` : ""}`;
+    const nothing = results.filter((slot) => slot.status === "no_daily").length;
+    const issues = results.length - ok - held - nothing;
+    return `${ok} claimed${issues ? `, ${plural(issues, "issue")}` : ""}${held ? `, ${held} held` : ""}${nothing ? `, ${nothing} with nothing to claim` : ""}`;
   };
 
   const runText = (run) => ({
     idle: "Ready",
     starting: "Starting…",
+    pausing: "Pausing…",
     paused: "Paused",
     stopping: "Stopping…",
     done: `Done: ${runSummary()}`,
     attention: `Needs attention: ${runSummary()}`,
     failed: `Failed: ${state.runError || "see the activity log"}`,
   })[run] ?? String(state.status).replaceAll("_", " ");
+
+  // PAUSE turns into KEEP GOING or RESUME. It rests for a second after that, or a double click would undo itself.
+  const renderPauseButtons = (run) => {
+    const label = PAUSE_LABELS[run] ?? "PAUSE";
+    const button = $("#pauseButton");
+    if (button.textContent !== label) {
+      button.textContent = label;
+      state.pauseRestsUntil = label === "PAUSE" ? 0 : Date.now() + 1000;
+      if (state.pauseRestsUntil) setTimeout(renderRunState, 1050);
+    }
+    const resting = Date.now() < state.pauseRestsUntil;
+    for (const id of ["#pauseButton", "#pillPause"]) {
+      $(id).hidden = !state.running;
+      $(id).disabled = resting || run === "stopping";
+    }
+    $("#pillPause").textContent = { pausing: "Keep going", paused: "Resume" }[run] ?? "Pause";
+    $("#pauseKey").hidden = !state.running || !state.pauseHotkey;
+    $("#pauseKeyLabel").textContent = state.pauseHotkey;
+  };
 
   const renderRunState = () => {
     const run = runState();
@@ -441,7 +470,7 @@
     const statusText = String(state.status).replaceAll("_", " ");
     let nowText = runText(run);
     if (run === "running" || run === "starting") nowText = state.ticker || `${statusText.charAt(0).toUpperCase()}${statusText.slice(1)}…`;
-    if (run === "paused") nowText = state.pausedReason || "Paused. Click back into Roblox to continue.";
+    if (state.running && state.whatNext) nowText = state.whatNext;
     $("#nowText").textContent = nowText;
     $("#nowRight").textContent = state.running && position >= 0 ? `${position + 1}/${state.activeSlots.length}` : "";
     for (const id of ["#nowDot", "#sideDot"]) $(id).className = `dot ${RUN_DOTS[run]}`;
@@ -453,6 +482,7 @@
 
     $("#startButton").disabled = state.running || state.starting || state.settingsError;
     $("#startButton").textContent = START_LABELS[run] ?? "START";
+    renderPauseButtons(run);
     $("#stopButton").disabled = !state.running || run === "stopping";
     $("#stopButton").textContent = run === "stopping" ? "STOPPING…" : "STOP";
     if (state.compact) renderPill();
@@ -536,7 +566,8 @@
     if (Array.isArray(next.active_slots)) state.activeSlots = next.active_slots.map(Number);
     state.progress = Math.max(0, Math.min(100, Number(next.progress || 0)));
     state.ticker = next.ticker || "";
-    state.pausedReason = next.paused_reason || "";
+    state.whatNext = next.what_next || "";
+    state.pauseHotkey = next.pause_hotkey || "";
     state.settingsError = Boolean(next.settings_error);
     if (next.error) state.runError = next.error;
 
@@ -1210,6 +1241,17 @@
     renderRunState();
     toast("Stopping after the current step");
   };
+  const pauseOrResume = async () => {
+    const waiting = ["pausing", "paused"].includes(runState());
+    if (await invoke(waiting ? "resume_run" : "pause_run") === null) return;
+    // Show it straight away; the next poll confirms it.
+    state.pollRevision += 1;
+    if (state.running && state.status !== "stopping") state.status = waiting ? "running" : "pausing";
+    state.whatNext = "";
+    renderRunState();
+  };
+  $("#pauseButton").addEventListener("click", pauseOrResume);
+  $("#pillPause").addEventListener("click", pauseOrResume);
   $("#stopButton").addEventListener("click", stop);
   $("#pillStop").addEventListener("click", stop);
   // Clears the view only; the cursor stays, so just new lines show up afterwards.

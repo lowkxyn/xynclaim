@@ -5,6 +5,7 @@ import pytest
 
 from fake_game import OTHER_APP, ROBLOX, SECOND_ROBLOX, XYNCLAIM, Slot
 from test_whole_runs import input_sent, outcomes, went_perfectly
+from xynclaim import bridge
 
 
 def pause(at, until):
@@ -314,3 +315,169 @@ def test_the_last_slot_ends_the_run_instead_of_pausing(play):
     assert said == ["Slot 1 is the last one, so the run ends after it"]
     assert game.claims == [(1, 4)] and report.errors == []
     assert not moments(game, "Paused.")
+
+
+# With the app's window around the run
+
+
+def test_the_window_comes_back_for_a_pause_and_makes_room_after_it(app):
+    seen = []
+
+    def setup(game, api):
+        game.at(60, api.pause_run)
+        for second in (59, 61, 300, 440):
+            game.at(second, lambda: seen.append((api.get_state(), XYNCLAIM in game.minimized)))
+        game.at(400, api.resume_run)
+
+    game, api = app({1: Slot(streak=3), 2: Slot(streak=3)}, setup)
+
+    before, pausing, paused, after = [state for state, _minimized in seen]
+    assert [state["status"] for state in (pausing, paused)] == ["pausing", "paused"]
+    assert [minimized for _state, minimized in seen] == [True, True, False, True]
+    assert before["what_next"] == after["what_next"] == ""
+    assert pausing["what_next"].startswith("Finishing slot 1, then pausing")
+    assert paused["what_next"].startswith("Paused. Slot 2 is next")
+    assert (pausing["current_slot"], paused["current_slot"], after["current_slot"]) == (1, None, 2)
+    assert (pausing["progress"], paused["progress"], after["progress"]) == (0, 50, 50)
+    assert paused["elapsed_seconds"] < 120 and after["elapsed_seconds"] < 170
+    assert api.get_state()["status"] == "complete"
+    assert game.claims == [(1, 4), (2, 4)]
+
+
+@pytest.mark.parametrize("button", ["stop_run", "close"])
+def test_stop_or_close_while_paused(app, button):
+    def setup(game, api):
+        api._bind_window(FakeWindow())
+        game.at(60, api.pause_run)
+        game.at(300, api.stop_run if button == "stop_run" else lambda: api.window_action("close"))
+
+    game, api = app({1: Slot(streak=3), 2: Slot(streak=3)}, setup, close_when_done=True)
+
+    assert ROBLOX in game.windows
+    assert [slot["status"] for slot in api.get_state()["report"]["slots"]] == ["claimed_verified", "not_attempted"]
+
+
+class FakeWindow:
+    def restore(self):
+        pass
+
+
+def test_resume_wins_over_nothing_and_pause_needs_a_run(app):
+    game, api = app({1: Slot(streak=3)})
+
+    assert api.pause_run() == {"pausing": False}
+    api.resume_run()
+    assert api.get_state()["status"] == "complete"
+
+
+def test_a_pause_does_not_carry_over_to_the_next_run(app):
+    game, api = app({1: Slot(streak=3)}, lambda game, api: game.at(60, api.pause_run))
+    assert api._pause_event.is_set()
+
+    api.start_run({"slot_count": 12, "slots": [1], "access_mode": "owner"})
+    api._worker.join(60)
+
+    assert "Paused" not in " ".join(api.get_state()["logs"])
+
+
+class FakeListener:
+    """Stands in for HotkeyListener. The test presses the key itself."""
+
+    taken = ()
+
+    def __init__(self, on_press):
+        self.press, self.label = on_press, ""
+
+    def change(self, key):
+        if key in self.taken:
+            return False
+        self.label = key
+        return True
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    monkeypatch.setattr(bridge, "HotkeyListener", FakeListener)
+    monkeypatch.setattr(FakeListener, "taken", ())
+
+
+@pytest.mark.parametrize(("start_stop", "pause_key"), [("F6", "F7"), ("F7", "F6"), ("Ctrl+F7", "F7"), ("", "")])
+def test_the_pause_key_only_exists_during_a_run(app, keys, start_stop, pause_key):
+    seen = []
+
+    def setup(game, api):
+        api.save_hotkey(start_stop)
+        seen.append(api.get_state()["pause_hotkey"])
+        game.at(60, lambda: seen.append(api.get_state()["pause_hotkey"]))
+
+    _game, api = app({1: Slot(streak=3)}, setup)
+
+    assert [*seen, api.get_state()["pause_hotkey"]] == ["", pause_key, ""]
+
+
+def test_the_pause_key_pauses_and_resumes(app, keys):
+    seen = []
+
+    def setup(game, api):
+        api.save_hotkey("F6")
+        press = lambda: api._pause_listener.press()
+        for second in (60, 60.4, 300):  # a double press is one press
+            game.at(second, press)
+        game.at(200, lambda: seen.append(api.get_state()["status"]))
+
+    game, _api = app({1: Slot(streak=3), 2: Slot(streak=3)}, setup)
+
+    assert seen == ["paused"]
+    assert game.claims == [(1, 4), (2, 4)]
+
+
+def test_a_double_press_right_when_the_pause_starts_does_not_resume(app, keys):
+    seen = []
+
+    def setup(game, api):
+        api.save_hotkey("F6")
+
+        def press_twice():
+            api._pause_listener.press()
+            game.after(0.5, api._pause_listener.press)
+
+        def once_paused():
+            if api.get_state()["status"] == "paused":
+                press_twice()
+                game.after(30, lambda: seen.append(api.get_state()["status"]))
+            else:
+                game.after(0.3, once_paused)
+
+        game.at(60, api.pause_run)
+        game.at(60, once_paused)
+        game.at(900, api.resume_run)
+
+    app({1: Slot(streak=3), 2: Slot(streak=3)}, setup)
+
+    assert seen == ["paused"]
+
+
+def test_choosing_the_pause_key_for_start_and_stop_swaps_them(app, keys):
+    seen = []
+
+    def setup(game, api):
+        api.save_hotkey("F6")
+
+        def swap():
+            api.save_hotkey("F7")
+            seen.append((api.get_state()["hotkey"], api.get_state()["pause_hotkey"]))
+
+        game.at(60, swap)
+
+    app({1: Slot(streak=3)}, setup)
+
+    assert seen == [("F7", "F6")]
+
+
+def test_a_pause_key_another_program_uses_is_mentioned(app, keys, monkeypatch):
+    monkeypatch.setattr(FakeListener, "taken", ("F7",))
+
+    _game, api = app({1: Slot(streak=3)}, lambda _game, api: api.save_hotkey("F6"))
+
+    assert "Another program uses F7, so pause with the PAUSE button here" in api.get_state()["logs"]
+    assert api.get_state()["status"] == "complete"

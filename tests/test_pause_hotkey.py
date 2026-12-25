@@ -108,24 +108,6 @@ def api(tmp_path):
     return XynClaimAPI(tmp_path / "settings.json")
 
 
-def test_pause_status_round_trip(api):
-    api._status = "joining"
-    api._set_paused(True)
-    assert api.get_state()["status"] == "paused"
-    assert "Click back into Roblox" in api.get_state()["paused_reason"]
-    api._set_paused(False)
-    assert api.get_state()["status"] == "joining"
-    assert api.get_state()["paused_reason"] == ""
-
-
-def test_stop_during_pause_is_not_overwritten_by_resume(api):
-    api._status = "claiming"
-    api._set_paused(True)
-    api._status = "stopping"
-    api._set_paused(False)
-    assert api._status == "stopping"
-
-
 def test_hotkey_when_idle_asks_the_ui_to_start_once(api):
     api.on_hotkey()
     assert api.get_state()["hotkey_start_requested"] is True

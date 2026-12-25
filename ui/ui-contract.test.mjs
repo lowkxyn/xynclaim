@@ -316,14 +316,51 @@ test("an expired reset is refreshed once instead of reusing yesterday's local ho
 const feedLines = (runtime) => runtime.element("#logFeed").children
   .filter((line) => !line.classList.contains("placeholder")).map((line) => line.textContent);
 
+test("PAUSE turns into KEEP GOING and RESUME, and rests a second each time", async () => {
+  const runtime = appRuntime();
+  let now = 1000;
+  runtime.context.Date = class extends Date { static now() { return now; } };
+  const calls = [];
+  runtime.bridge({ pause_run: () => { calls.push("pause"); return {}; }, resume_run: () => { calls.push("resume"); return {}; } });
+  const button = runtime.element("#pauseButton");
+  runtime.app.update({ running: false, status: "idle" });
+  assert.equal(button.hidden, true);
+  assert.equal(runtime.element("#pauseKey").hidden, true);
+  runtime.app.update({ running: true, status: "claiming", pause_hotkey: "F7" });
+  assert.deepEqual([button.hidden, button.disabled, button.textContent], [false, false, "PAUSE"]);
+  assert.equal(runtime.element("#pauseKey").hidden, false);
+  await button.dispatch("click");
+  assert.deepEqual([button.disabled, button.textContent], [true, "KEEP GOING"]);
+  now += 1100;
+  runtime.app.update({ running: true, status: "pausing", what_next: "Finishing slot 1, then pausing" });
+  assert.equal(button.disabled, false);
+  assert.equal(runtime.element("#nowText").textContent, "Finishing slot 1, then pausing");
+  runtime.app.update({ running: true, status: "paused", what_next: "Paused." });
+  assert.deepEqual([button.disabled, button.textContent], [true, "RESUME"]);
+  now += 1100;
+  runtime.app.update({ running: true, status: "paused", what_next: "Paused." });
+  await button.dispatch("click");
+  assert.deepEqual([button.disabled, button.textContent], [false, "PAUSE"]);
+  assert.deepEqual(calls, ["pause", "resume"]);
+  runtime.app.update({ running: true, status: "stopping" });
+  assert.equal(button.disabled, true);
+});
+
+test("a slot with nothing to claim isn't an issue", () => {
+  const runtime = appRuntime();
+  const report = { slots: [{ slot: 1, status: "claimed_verified" }, { slot: 2, status: "no_daily" }] };
+  runtime.app.update({ running: false, status: "complete", report });
+  assert.equal(runtime.element("#nowText").textContent, "Done: 1 claimed, 1 with nothing to claim");
+});
+
 test("run state follows status: paused, stopping, then done stays until the next start", () => {
   const runtime = appRuntime();
   const frame = runtime.element("#windowFrame");
   runtime.app.update({ running: true, status: "claiming", active_slots: [1, 2], current_slot: 1 });
   assert.equal(frame.dataset.runState, "running");
-  runtime.app.update({ running: true, status: "paused", paused_reason: "Roblox isn't in front." });
+  runtime.app.update({ running: true, status: "paused", what_next: "Paused. Slot 2 is next" });
   assert.equal(frame.dataset.runState, "paused");
-  assert.equal(runtime.element("#nowText").textContent, "Roblox isn't in front.");
+  assert.equal(runtime.element("#nowText").textContent, "Paused. Slot 2 is next");
   assert.equal(runtime.element("#nowDot").className, "dot warn");
   runtime.app.update({ running: true, status: "stopping" });
   assert.equal(runtime.element("#stopButton").disabled, true);

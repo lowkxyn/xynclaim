@@ -1,8 +1,8 @@
 import tempfile
+import re
 import threading
 import unittest
 import inspect
-import time
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -150,11 +150,8 @@ class WebviewAPITests(unittest.TestCase):
         runner = mock.MagicMock()
         runner.results = [reports.SlotResult(1, "claimed_verified", 3, 10, received_reward="1x Holy Water")]
 
-        def run():
-            api._started_at = time.monotonic() - 65
-            raise RuntimeError("failed after one slot")
-
-        runner.run.side_effect = run
+        runner.seconds_so_far.return_value = 65.0
+        runner.run.side_effect = RuntimeError("failed after one slot")
         with mock.patch.object(claim_state, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", return_value=runner
         ), mock.patch.object(api, "_safe_log"):
@@ -226,6 +223,9 @@ class WebviewAPITests(unittest.TestCase):
             bridge, "HotkeyListener"
         ):
             bridge.launch_webview()
+        page = (bridge.APP_DIR / "ui" / "app.js").read_text(encoding="utf-8")
+        exposed = {method.__name__ for method in webview.create_window.return_value.expose.call_args.args}
+        self.assertEqual(set(re.findall(r'invoke\("(\w+)"', page)) - exposed, set())
         geometry = webview.create_window.call_args.kwargs
         self.assertLessEqual(geometry["width"], screen.width)
         self.assertLessEqual(geometry["height"], screen.height)

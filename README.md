@@ -30,7 +30,7 @@ Roblox may already be open, or XynClaim can launch Dragon Generations. If it is 
 
 1. In **Settings**, set how many character slots your account has.
 2. Pick your server access: **My server** if you own a private server, or **Shared code** for a friend's.
-3. Press **Start run** (or `F6`) and leave the PC alone until the pill says it's done. You can look at XynClaim meanwhile: the run waits, and carries on when you click Roblox or leave the mouse and keyboard alone for 10 seconds. Clicking any other window stops it.
+3. Press **Start run** (or `F6`) and leave the PC alone until the pill says it's done. You can look at XynClaim meanwhile: the run waits, and carries on when you click Roblox or leave the mouse and keyboard alone for 10 seconds. Clicking any other window stops it. Need the PC for a while? Press **PAUSE**.
 4. Optional: turn on the daily **Schedule** so it claims by itself after each reset.
 
 ## Before a run
@@ -51,7 +51,11 @@ DBOG’s October 2025 private-network announcement says universal codes work acr
 
 ## Daily results and schedules
 
-Press **Start run** or the Start / Stop key (`F6` by default, works from any window; change or turn it off in Settings). Clicking another app during a run stops it; clicking XynClaim only makes it wait. By default Roblox stays open; **Close when done** closes only the Roblox process attached to this run.
+Press **Start run** or the Start / Stop key (`F6` by default, works from any window; change or turn it off in Settings). Clicking another app during a run stops it; clicking XynClaim only makes it wait.
+
+**PAUSE** (or `F7` during a run, `F6` if `F7` is your Start / Stop key) finishes the slot in progress, then stands still. Your sound, graphics and window size go back to normal and Roblox is yours: play, close it, or do something else for hours. **RESUME** goes on with the next slot. If you can't wait for the slot to finish, press PAUSE and just leave Roblox; that slot starts over later. A pause ends the run at the daily reset, because the slots that were left have missed that day by then. RESUME asks first if it finds a Roblox window the run wasn't using, since that could be another account.
+
+By default Roblox stays open; **Close when done** closes only the Roblox process attached to this run.
 
 The **Schedule** screen can register a Windows Task Scheduler task named `XynClaim Daily` that starts XynClaim a set number of minutes after the daily reset (30 by default) and runs your saved slots in the compact pill. It only runs while you're signed in. With catch-up on, a missed time runs as soon as the PC is back. If Roblox is busy, XynClaim waits up to 2 hours or skips, whichever you chose. Uninstalling removes the task.
 

@@ -42,8 +42,8 @@ class GameScreen:
 
     def clock(self) -> float:
         """Time that stands still while the run waits for you, so no time limit runs out then."""
-        now = time.monotonic() if self._clock_stopped_at is None else self._clock_stopped_at
-        return now - self._paused_seconds
+        stopped_at = self._clock_stopped_at  # once: the app's window asks for the time from another thread
+        return (time.monotonic() if stopped_at is None else stopped_at) - self._paused_seconds
 
     @contextmanager
     def clock_stopped(self) -> Iterator[None]:

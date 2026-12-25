@@ -35,6 +35,7 @@ class Pausing(RobloxSession):
         self.game_ready = True
 
     def wait_for_resume(self) -> None:
+        self.paused_since = time.monotonic()
         self.paused = True
         self.log(self.what_next())
         with self.clock_stopped():

@@ -1,6 +1,6 @@
 """Local pywebview bridge for XynClaim's bundled UI.
 
-Global hotkey presses stop runs here or request a start through the UI's normal path.
+Global hotkey presses stop or pause runs here, or request a start through the UI's normal path.
 """
 
 from __future__ import annotations
@@ -49,6 +49,8 @@ from xynclaim.webhook import send_webhook, validate_webhook_url, webhook_payload
 
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 DISCORD_INVITE_URL = "https://discord.gg/dbogen"
+# Two quick presses of the pause key are one press. Without this the second would resume right away.
+PAUSE_KEY_REST_SECONDS = 1.0
 SW_MINIMIZE = 6
 SW_RESTORE = 9
 SWP_NOZORDER = 0x0004
@@ -90,8 +92,8 @@ class XynClaimAPI:
         self.settings_path = settings_path or paths.SETTINGS_PATH
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
         self._worker: threading.Thread | None = None
-        self._started_at: float | None = None
         self._elapsed_seconds = 0.0
         self._status = "idle"
         self._current_slot: int | None = None
@@ -110,9 +112,9 @@ class XynClaimAPI:
         self._scheduled_waiting = False
         self._screens: list[Any] = []
         self._hotkey_listener: HotkeyListener | None = None
+        self._pause_listener: HotkeyListener | None = None
         self._hotkey_lock = threading.Lock()
         self._hotkey_start_requested = False
-        self._status_before_pause: str | None = None
         self._minimized_for_run = False
 
     def _settings(self) -> PlannerSettings:
@@ -157,14 +159,6 @@ class XynClaimAPI:
                 except (IndexError, ValueError):
                     pass
 
-    def _set_paused(self, paused: bool) -> None:
-        with self._lock:
-            if paused and self._status != "stopping":
-                self._status_before_pause = self._status
-                self._status = "paused"
-            elif not paused and self._status == "paused":
-                self._status = self._status_before_pause or "claiming"
-
     def on_hotkey(self) -> None:
         """Global hotkey: stop an active run here; a start goes through the UI's normal Start path."""
         with self._lock:
@@ -173,6 +167,26 @@ class XynClaimAPI:
                 self._hotkey_start_requested = True
         if active:
             self.stop_run()
+
+    def on_pause_hotkey(self) -> None:
+        """Global pause key: pause the run, or carry on. While it's still finishing a slot it does nothing."""
+        with self._lock:
+            runner = self._runner
+            if runner is None or not runner.paused:
+                self.pause_run()
+            elif time.monotonic() - runner.paused_since >= PAUSE_KEY_REST_SECONDS:
+                self.resume_run()
+
+    def _listen_for_pause_key(self, on: bool) -> None:
+        """Claim F7 while a run is going, or F6 if F7 starts and stops runs. No start/stop key, no pause key."""
+        start_stop = self._hotkey_listener.label if self._hotkey_listener else ""
+        if self._pause_listener is None:
+            if not on or not start_stop:
+                return
+            self._pause_listener = HotkeyListener(self.on_pause_hotkey)
+        key = "" if not on or not start_stop else "F6" if start_stop == "F7" else "F7"
+        if not self._pause_listener.change(key):
+            self._safe_log(f"Another program uses {key}, so pause with the PAUSE button here")
 
     def _register_hotkey(self, key: str) -> None:
         if self._hotkey_listener is None:
@@ -187,12 +201,16 @@ class XynClaimAPI:
         # The message thread calls on_hotkey, so never wait for it while holding _lock.
         with self._hotkey_lock:
             previous = self._hotkey_listener.label if self._hotkey_listener else ""
-            self._register_hotkey(key)
+            self._listen_for_pause_key(False)  # the new key may be the one that pauses now
             try:
-                self._mutate_settings(lambda settings: replace(settings, hotkey=key))
-            except Exception:
-                self._register_hotkey(previous)
-                raise
+                self._register_hotkey(key)
+                try:
+                    self._mutate_settings(lambda settings: replace(settings, hotkey=key))
+                except Exception:
+                    self._register_hotkey(previous)
+                    raise
+            finally:
+                self._listen_for_pause_key(self._runner is not None)
         return {"hotkey": key}
 
     def _progress(self) -> float:
@@ -201,7 +219,7 @@ class XynClaimAPI:
         if self._final_report is not None:
             return 100.0
         if self._current_slot in self._active_slots:
-            index = self._active_slots.index(self._current_slot)
+            index = self._active_slots.index(self._current_slot) + int(self._paused())
             return round(index * 100 / len(self._active_slots), 1)
         return 0.0
 
@@ -229,6 +247,16 @@ class XynClaimAPI:
             )
         return public
 
+    def _paused(self) -> bool:
+        return self._runner is not None and self._runner.paused and not self._stop_event.is_set()
+
+    def _run_status(self) -> str:
+        if self._paused():
+            return "paused"
+        if self._pause_event.is_set() and self._runner is not None and not self._stop_event.is_set():
+            return "pausing"
+        return self._status
+
     def get_state(self) -> dict[str, object]:
         settings_error = ""
         try:
@@ -242,18 +270,17 @@ class XynClaimAPI:
         except OSError:
             history = read_history(paths.HISTORY_PATH, limit=30)
         with self._lock:
-            elapsed = time.monotonic() - self._started_at if self._started_at is not None else self._elapsed_seconds
+            elapsed = self._runner.seconds_so_far() if self._runner else self._elapsed_seconds
             minutes, seconds = divmod(int(elapsed), 60)
             return {
                 "running": self._scheduled_waiting or (self._worker is not None and self._worker.is_alive()),
-                "status": self._status,
-                "paused_reason": (
-                    "Roblox isn't in front. Click back into Roblox to continue."
-                    if self._status == "paused" else ""
-                ),
+                "status": self._run_status(),
+                # What the run is waiting for and what happens next, or nothing if it's just busy.
+                "what_next": self._runner.what_next() if self._runner and not self._stop_event.is_set() else "",
                 "hotkey": self._hotkey_listener.label if self._hotkey_listener else "",
+                "pause_hotkey": self._pause_listener.label if self._pause_listener else "",
                 "hotkey_start_requested": self._consume_hotkey_start(),
-                "current_slot": self._current_slot,
+                "current_slot": None if self._paused() else self._current_slot,
                 "active_slots": list(self._active_slots),
                 # Results so far, so the dashboard can show rewards before the run ends.
                 "live_results": [asdict(result) for result in list(self._runner.results)] if self._runner else list(self._live_results),
@@ -485,10 +512,14 @@ class XynClaimAPI:
                         for slot in due_slots
                     },
                     sequence_align_targets=settings.sequence_align_targets,
+                    pause_event=self._pause_event,
                     make_room=self._make_room,
+                    bring_back=self._bring_window_back,
                 )
                 with self._lock:
                     self._runner = runner
+                with self._hotkey_lock:
+                    self._listen_for_pause_key(True)
                 report = runner.run()
                 with self._lock:
                     self._final_report = self._public_report(report)
@@ -515,13 +546,14 @@ class XynClaimAPI:
                 with self._lock:
                     if self._final_report is not None:
                         self._elapsed_seconds = float(self._final_report["total_seconds"])
-                    elif self._started_at is not None:
-                        self._elapsed_seconds = time.monotonic() - self._started_at
+                    elif self._runner is not None:
+                        self._elapsed_seconds = self._runner.seconds_so_far()
                     if self._runner is not None:
                         self._live_results = [asdict(result) for result in list(self._runner.results)]
-                    self._started_at = None
                     self._current_slot = None
                     self._runner = None
+                with self._hotkey_lock:
+                    self._listen_for_pause_key(False)
 
         # Keep cleanup alive if the user dismisses the window after requesting stop.
         # Python stays in the background until DBOGRunner.run() finishes its finally block.
@@ -533,7 +565,7 @@ class XynClaimAPI:
             if self._scheduled_waiting or (self._worker is not None and self._worker.is_alive()):
                 raise RuntimeError("A run is already active")
             self._stop_event = threading.Event()
-            self._started_at = time.monotonic()
+            self._pause_event = threading.Event()
             self._elapsed_seconds = 0.0
             self._status = "starting"
             self._current_slot = None
@@ -549,7 +581,6 @@ class XynClaimAPI:
                 worker.start()
             except RuntimeError as error:
                 self._worker = None
-                self._started_at = None
                 self._status = "failed"
                 self._last_error = server_access.redact_secret(str(error), shared_code)
                 raise
@@ -568,6 +599,19 @@ class XynClaimAPI:
                 self._stop_event.set()
                 self._status = "stopping"
         return {"stopping": active}
+
+    def pause_run(self) -> dict[str, object]:
+        """Pause once the slot in progress is done. Without a run, or while it stops, this does nothing."""
+        with self._lock:
+            active = self._worker is not None and self._worker.is_alive() and not self._stop_event.is_set()
+            if active:
+                self._pause_event.set()
+        return {"pausing": active}
+
+    def resume_run(self) -> dict[str, object]:
+        """Carry on, or don't pause after all."""
+        self._pause_event.clear()
+        return {"resumed": True}
 
     def get_run_prefs(self) -> dict[str, object]:
         settings = self._settings()
@@ -1027,6 +1071,8 @@ def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], No
         api.get_state,
         api.start_run,
         api.stop_run,
+        api.pause_run,
+        api.resume_run,
         api.save_plan,
         api.save_notifications,
         api.save_hotkey,
@@ -1041,6 +1087,7 @@ def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], No
         api.get_run,
         api.get_receipt,
         api.open_reports_folder,
+        api.open_discord,
         api.setup_checks,
         api.get_run_prefs,
         api.save_run_prefs,
@@ -1093,6 +1140,11 @@ def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], No
         window_icon.release_icons(icons)
         if api._hotkey_listener is not None:
             api._hotkey_listener.close()
+        # A run that's still stopping lets go of the pause key too, so it has to find none.
+        with api._hotkey_lock:
+            pause_listener, api._pause_listener = api._pause_listener, None
+        if pause_listener is not None:
+            pause_listener.close()
 
     if last_position is not None:
         try:

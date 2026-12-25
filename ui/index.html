@@ -62,9 +62,10 @@
         </div>
         <div class="big-actions">
           <button class="big start" id="startButton">START</button>
+          <button class="big pause" id="pauseButton" hidden>PAUSE</button>
           <button class="big stop" id="stopButton" disabled>STOP</button>
         </div>
-        <div class="keys"><span><kbd id="hotkeyLabel">F6</kbd><span id="hotkeyText">Start / Stop while this window is focused</span></span><span class="dim" id="selectionSummary"></span></div>
+        <div class="keys"><span><kbd id="hotkeyLabel">F6</kbd><span id="hotkeyText">Start / Stop while this window is focused</span></span><span id="pauseKey" hidden><kbd id="pauseKeyLabel">F7</kbd><span>Pause / Resume, works in game</span></span><span class="dim" id="selectionSummary"></span></div>
 
         <div class="stats">
           <div class="stat"><span>NEXT RESET</span><strong class="mono" id="nextResetValue">&mdash;</strong><small id="nextResetSub"></small></div>
@@ -230,6 +231,7 @@
     <span class="pill-segs" id="pillSegs"></span>
   </div>
   <span class="mono pill-time" id="pillTime">00:00</span>
+  <button class="pill-stop pill-pause" id="pillPause" hidden>Pause</button>
   <button class="pill-stop" id="pillStop">Stop</button>
   <button class="pill-exp" data-window="expand" aria-label="Expand"><svg viewBox="0 0 24 24"><path d="M4 14v6h6M20 10V4h-6M4 20l7-7M20 4l-7 7"/></svg></button>
 </div>
