@@ -167,6 +167,9 @@ class DirectInput:
                 pass
             raise
 
+    def point_at(self, x: int, y: int) -> None:
+        self._aim(x, y)
+
     def _aim(self, x: int, y: int) -> None:
         absolute_x, absolute_y = self._absolute_point(x, y)
         if not self.user32.SetCursorPos(absolute_x, absolute_y):

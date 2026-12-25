@@ -124,7 +124,7 @@ def test_confirm_claim_day_refuses_a_different_or_unreadable_day(button_day, str
 def test_click_claim_button_returns_the_first_receipt_frame_when_streak_advances(fake_clock):
     runner = bare_runner()
     runner.screenshot = mock.Mock(side_effect=["before", "same", "receipt"])
-    runner.detector.matches.return_value = (True, 0.9)
+    runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
     runner.read_streak = mock.Mock(side_effect=[4, 4, 5])
     runner.read_claim_button = mock.Mock()
     runner.click = mock.Mock()

@@ -205,14 +205,14 @@ def test_roblox_closing_part_way_ends_the_run_and_says_so(play):
 # A claim the game never confirmed
 
 
-@pytest.mark.parametrize("trouble", [dict(refusals=1), dict(dead_clicks=2)])
+@pytest.mark.parametrize("trouble", [dict(dead_clicks=2), dict(dead_clicks=3)])
 def test_a_claim_that_did_not_land_is_tried_again(play, trouble):
     game, report = play({1: Slot(streak=3, **trouble), 2: Slot()})
 
     went_perfectly(game, report)
 
 
-@pytest.mark.parametrize("trouble", [dict(refusals=99), dict(dead_clicks=99)])
+@pytest.mark.parametrize("trouble", [dict(dead_clicks=99)])
 def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
     first, report = play({1: Slot(streak=3, **trouble), 2: Slot(daily=False)})
     assert first.claims == [] and "never advanced" in report.errors[0]
@@ -223,8 +223,88 @@ def test_a_claim_that_did_not_land_is_made_by_the_next_run(play, trouble):
     went_perfectly(second, report)
 
 
+# "Try Again"
+
+
+def presses_of_the_claim_button(game):
+    return [when for when, kind, detail in game.trace if kind == "click" and detail == ["daily", 960, 738]]
+
+
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("refusals", [1, 2, 3])
+def test_try_again_is_pressed_until_the_claim_lands(play, refusals, restore):
+    game, report = play({1: Slot(streak=3, refusals=refusals, restore=restore), 2: Slot()})
+
+    went_perfectly(game, report)
+    presses = presses_of_the_claim_button(game)[:refusals + 1]
+    waits = [after - before for before, after in zip(presses, presses[1:])]
+    assert waits == sorted(waits) and waits[0] > 3
+
+
+def test_try_again_is_given_up_after_three_presses_and_the_other_slots_go_on(play, tmp_path):
+    game, report = play({1: Slot(streak=3, refusals=99, restore=True), 2: Slot()})
+
+    assert len(presses_of_the_claim_button(game)) == 4 + 1  # Claim and three times Try Again, then slot 2
+    assert outcomes(report) == {1: "failed", 2: "claimed_verified"}
+    assert report.slots[0].day == 4
+    assert "DBOG refused Day 4 4 times" in report.errors[0] and "run this slot again later" in report.errors[0]
+    assert not game.forbidden
+
+    again, report = play({1: Slot(streak=3), 2: Slot(daily=False)})
+    assert again.claims == [(1, 4)] and report.errors == []
+
+
+@pytest.mark.parametrize("seconds", [0.7, 1, 2.2, 5])
+def test_a_mouse_you_moved_away_is_put_back_on_the_button(play, seconds):
+    def setup(game, _runner):
+        def move():
+            game.cursor = (0, 0)
+            game.after(seconds, move)
+
+        game.at(76, move)
+
+    game, report = play({1: Slot(streak=3, refusals=2), 2: Slot()}, setup)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+
+
+@pytest.mark.parametrize("seconds", [0.5, 2, 5, 12, 30])
+def test_stop_while_waiting_to_try_again(play, seconds):
+    def setup(game, runner):
+        refuse = game._click_daily
+        first = []
+
+        def click(x, y):
+            if not first and 712 <= y <= 765:
+                first.append(1)
+                game.after(seconds, runner.stop_event.set)
+            return refuse(x, y)
+
+        game._click_daily = click
+
+    game, report = play({1: Slot(streak=3, refusals=99), 2: Slot()}, setup)
+
+    assert game.claims == [] and report.errors == ["Run stopped by user"]
+
+
+def test_a_claim_that_lands_late_is_not_pressed_again(play):
+    def setup(game, _runner):
+        def refuse_but_accept_later(_x, _y):
+            game.button = "refused"
+            game.after(4, game._accept_claim)
+            return True
+
+        normal = game._click_daily
+        game._click_daily = lambda x, y: (
+            refuse_but_accept_later(x, y) if game.slot == 1 and game.button == "claim" and 712 <= y <= 765 else normal(x, y))
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup)
+
+    assert game.claims.count((1, 4)) >= 1 and report.errors == []
+
+
 def test_a_streak_that_broke_after_an_unsure_claim_starts_again_at_day_one(play):
-    play({1: Slot(streak=3, refusals=99)})
+    play({1: Slot(streak=3, dead_clicks=99)})
 
     game, report = play({1: Slot(streak=0, restore=True), 2: Slot()}, slot_mismatch_policies={1: "always"})
 

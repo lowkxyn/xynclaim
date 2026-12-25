@@ -21,7 +21,7 @@ class AnchorSpec:
 
 ANCHORS = {
     # References were re-captured after DBOG's October 2026 UI overhaul. Each
-    # template is a static header/label, never a hover-highlighted button.
+    # template is a static header/label, never a hover-highlighted button (except try_again).
     "main_menu": AnchorSpec(
         # Training Mode + Options rows; Play turns green under the cursor.
         "main_menu.png", (700, 925, 1220, 1032), (650, 890, 1270, 1065), 0.60
@@ -42,6 +42,11 @@ ANCHORS = {
     ),
     "restore_streak": AnchorSpec(
         "restore_streak.png", (1297, 247, 1494, 292), (1270, 225, 1520, 315), 0.80
+    ),
+    # What the Claim button says after DBOG refused the claim, with the cursor on it. OCR can't read that.
+    # The template stops where the cursor begins.
+    "try_again": AnchorSpec(
+        "try_again.png", (888, 722, 958, 760), (870, 705, 980, 772), 0.85
     ),
     "global_reward_locked": AnchorSpec(
         "global_reward_locked.png", (790, 120, 1200, 178), (700, 90, 1280, 215), 0.70

@@ -106,6 +106,15 @@ class GameScreen:
             return False
         return True
 
+    def point_at(self, x: int, y: int) -> bool:
+        """Put the cursor somewhere in the game without clicking. False means it didn't, like click."""
+        try:
+            self.press_guard()
+        except LookAgain:
+            return False
+        self.input.point_at(x, y)
+        return True
+
     def tap(self, key: str, modifier: str | None = None, any_screen: bool = False) -> bool:
         """Press a key. False means it wasn't pressed, like click. A key that does the same on every
         screen (any_screen) needs no new picture, so that one waits for Roblox by itself."""

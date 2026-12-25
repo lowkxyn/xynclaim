@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from xynclaim import claim_state, ocr, paths, reports
-from xynclaim.errors import UnsafeGameState
+from xynclaim.errors import ClaimRefused, UnsafeGameState
 from xynclaim.game_screen import POLL_INTERVAL
 from xynclaim.menus import Menus
 from xynclaim.reports import MAX_RECEIPTS
@@ -20,6 +20,9 @@ RECEIPT_REGION = (55, 215, 640, 1290)  # top, bottom, left, right
 # Daily panel (post-October 2026 UI): the button reads "Claim Day N" and turns to
 # "Claimed"; the footer reads "Streak N / 14". Back closes the panel.
 CLAIM_BUTTON = (960, 738)
+# DBOG sometimes refuses a claim and turns the button into "Try Again", mostly right after the reset.
+# Seconds to wait before each press of it.
+TRY_AGAIN_WAITS = (3.0, 8.0, 20.0)
 CLAIM_BUTTON_TEXT_REGION = (712, 765, 845, 1075)  # top, bottom, left, right
 STREAK_TEXT_REGION = (720, 760, 420, 560)
 WORLD_TIMEOUT = 90.0
@@ -164,7 +167,8 @@ class DailyPanel(Menus):
         streak footer is the confirmation. Returns the first frame showing the
         advanced streak, which also holds the reward toast. A second click is only
         sent while the button still offers this same day, so an accepted claim is
-        never clicked twice.
+        never clicked twice. "Try Again" is pressed a few times. It's the same button in the
+        same place, far from the one that costs Robux.
         """
         clicked = False
         while not clicked:
@@ -179,19 +183,60 @@ class DailyPanel(Menus):
             start_streak = self.read_streak(before)
             expected = day if start_streak is None else start_streak + 1
             clicked = self.first_claim_click(slot, day)
-        for attempt in range(2):
-            deadline = self.clock() + 5.0
-            while self.clock() < deadline:
-                time.sleep(0.25)
-                screen = self.screenshot()
-                streak = self.read_streak(screen)
-                if streak is not None and streak in {expected, expected % 14}:
-                    return screen
-            if attempt or not self.click_claim_again(slot, day):
-                break
-        raise UnsafeGameState(
-            f"Slot {slot}: the streak counter never advanced after clicking Claim Day {day}"
-        )
+        waits = list(TRY_AGAIN_WAITS)
+        clicked_again = False
+        while True:
+            screen = self.wait_for_streak(expected)
+            if screen is not None:
+                return screen
+            if self.offers_try_again():
+                if not waits:
+                    raise ClaimRefused(
+                        f"DBOG refused Day {day} {len(TRY_AGAIN_WAITS) + 1} times (\"Try Again\"). "
+                        "It's still there to claim, so run this slot again later", day
+                    )
+                self.press_try_again(slot, waits.pop(0))
+            elif not clicked_again and self.click_claim_again(slot, day):
+                clicked_again = True
+            else:
+                raise UnsafeGameState(
+                    f"Slot {slot}: the streak counter never advanced after clicking Claim Day {day}"
+                )
+
+    def wait_for_streak(self, expected: int) -> np.ndarray | None:
+        """The first picture with the new streak, or None if DBOG refused or nothing happened."""
+        deadline = self.clock() + 5.0
+        while self.clock() < deadline:
+            time.sleep(0.25)
+            screen = self.screenshot()
+            streak = self.read_streak(screen)
+            if streak is not None and streak in {expected, expected % 14}:
+                return screen
+            if self.shows(screen, "try_again"):
+                return None
+        return None
+
+    def offers_try_again(self) -> bool:
+        """Whether the button says Try Again. The words are only known with the cursor on them."""
+        for _ in range(3):  # a mouse that's being moved can leave the button before the picture
+            while not self.point_at(*CLAIM_BUTTON):
+                self.screenshot()
+            time.sleep(0.2)
+            if self.shows(self.screenshot(), "try_again"):
+                return True
+        return False
+
+    def press_try_again(self, slot: int, wait: float) -> None:
+        self.log(f"Slot {slot}: DBOG refused the claim, so pressing Try Again in {wait:.0f} seconds")
+        press_at = self.clock() + wait
+        while self.clock() < press_at:
+            self.check_stopped()
+            time.sleep(0.25)
+        # Look again each time: only ever press what says Try Again.
+        while self.offers_try_again():
+            if self.click(*CLAIM_BUTTON):
+                time.sleep(1.0)  # or the old words would count as the answer
+                return
 
     def click_claim_again(self, slot: int, day: int) -> bool:
         """Click once more if the button still offers this same day. False means it doesn't."""

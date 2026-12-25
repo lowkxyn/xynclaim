@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from xynclaim import APP_VERSION, claim_state, mouse_keyboard, reports, roblox_window, server_access, vision
-from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RobloxClosed, RunStopped, SlotHeld, SlotUnavailable
+from xynclaim.errors import ClaimRefused, FocusLost, JoinCodeRejected, ResetPassed, RobloxClosed, RunStopped, SlotHeld, SlotUnavailable
 from xynclaim.pausing import Pausing
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
 from xynclaim.roblox_window import RobloxGeometry
@@ -238,6 +238,11 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.log(f"Slot {slot}: HELD — {error}")
             record("held", str(error), error.day)
             return self.leave_held_slot(slot)
+        except ClaimRefused as error:
+            self.log(f"Slot {slot}: NOT CLAIMED — {error}")
+            self.errors.append(f"Slot {slot}: {error}")
+            record("failed", str(error), error.day)
+            return self.leave_held_slot(slot)
         except JoinCodeRejected as error:
             self.log(f"Slot {slot}: SERVER CODE REJECTED — {error}")
             self.errors.append(f"Slot {slot}: {error}")
@@ -276,7 +281,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         """
         try:
             return self.finish_slot(slot)
-        except (SlotUnavailable, SlotHeld, PostClaimNavigationFailed, FocusLost, RobloxClosed):
+        except (SlotUnavailable, SlotHeld, ClaimRefused, PostClaimNavigationFailed, FocusLost, RobloxClosed):
             raise  # trying again wouldn't change these
         except (RuntimeError, TimeoutError) as error:
             detail = f"{type(error).__name__}: {error}" + self.picture_of_failure(f"slot_{slot}_first_try")

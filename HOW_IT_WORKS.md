@@ -55,8 +55,11 @@ point. If you click another app, the run stops safely instead of clicking blind.
 **When something goes wrong** in a slot (a menu that doesn't open, a refused join, a lost connection),
 XynClaim goes back to the main menu and tries that slot once more. If that fails too it goes on with the
 next one, and after two bad slots in a row the run ends. A claim it isn't sure about is written down first,
-so a second try can't claim twice. If Roblox shows its "Disconnected" box, XynClaim presses Reconnect, but
-not when the account is playing on another device. It never reopens a Roblox you closed yourself.
+so a second try can't claim twice. When DBOG refuses a claim and the button turns into "Try Again",
+XynClaim presses it after 3, 8 and 20 seconds, then leaves that slot for a later run and goes on with the
+next one. It only presses the button when it reads "Try Again", and never Restore. If Roblox shows its
+"Disconnected" box, XynClaim presses Reconnect, but not when the account is playing on another device.
+It never reopens a Roblox you closed yourself.
 
 **Pausing** comes between two slots. The run finishes the slot it's on, does the same clean-up as at the
 end (sound, graphics, window size), and sends nothing until you press RESUME. Then it sets the game up

@@ -155,6 +155,7 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
     runner.read_streak = mock.Mock(return_value=4)
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
+    runner.point_at = mock.Mock(return_value=True)
     runner.click = mock.Mock(side_effect=lambda *_args, **kwargs: kwargs["before_button_send"]() or True)
     with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.process_slot(1)
@@ -169,7 +170,8 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
     runner = bare_runner()
     runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.screenshot = mock.Mock(return_value="before")
-    runner.detector.matches.return_value = (True, 0.9)
+    runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
+    runner.point_at = mock.Mock(return_value=True)
     # Simulate an accepted button with unreadable confirmation OCR.
     runner.read_streak = mock.Mock(side_effect=lambda frame: 4 if frame == "before" else None)
     runner.read_claim_button = mock.Mock(return_value=None)
@@ -194,7 +196,8 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
     runner = bare_runner()
     runner.mark_pending_claim = claim_state.mark_pending_claim
     runner.screenshot = mock.Mock(return_value="daily")
-    runner.detector.matches.return_value = (True, 0.9)
+    runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
+    runner.point_at = mock.Mock(return_value=True)
     runner.read_streak = mock.Mock(return_value=4)
     runner.read_claim_button = mock.Mock(return_value=5)
 

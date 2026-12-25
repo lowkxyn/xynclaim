@@ -51,5 +51,13 @@ class SlotHeld(RuntimeError):
         self.day = day
 
 
+class ClaimRefused(RuntimeError):
+    """DBOG kept answering a claim with "Try Again"."""
+
+    def __init__(self, message: str, day: int) -> None:
+        super().__init__(message)
+        self.day = day
+
+
 class UnsafeGameState(RuntimeError):
     """The current screen wasn't a recognized safe source or destination."""

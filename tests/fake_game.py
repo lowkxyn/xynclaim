@@ -554,6 +554,8 @@ class FakeGame:
         anchors = SCREENS[self.screen]
         if self.screen == "daily" and self.slots[self.slot].restore:
             anchors += ("restore_streak",)
+        if self.screen == "daily" and self.button == "refused" and self._cursor_in((845, 712, 230, 53)):
+            anchors += ("try_again",)  # the words look different without the cursor on them
         pixels = np.zeros((1080, 1920, 4), dtype=np.uint8)
         if self.screen in {"join_error", "disconnected"}:  # Roblox's own grey box
             pixels[415:665, 760:1160] = (61, 59, 58, 255)
@@ -561,6 +563,11 @@ class FakeGame:
             pixels[609:645, 965:1140] = 255
         self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels()))
         return pixels
+
+    def _cursor_in(self, area):
+        left, top, width, height = self.client(ROBLOX)
+        x, y = self.cursor
+        return inside(area, (x - left) * 1920 / width, (y - top) * 1080 / height)
 
     def shot_of(self, image):
         pixels = image if image.base is None else image.base
