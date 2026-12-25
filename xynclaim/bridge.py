@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from xynclaim import APP_VERSION, engine
+from xynclaim import APP_NAME, APP_VERSION, engine, paths
 from xynclaim import schedule
 from xynclaim import stats, window_icon
 from xynclaim.settings import (
@@ -78,7 +78,7 @@ class XynClaimAPI:
     """Thread-safe state and a deliberately small API exposed to local JavaScript."""
 
     def __init__(self, settings_path: Path | None = None) -> None:
-        self.settings_path = settings_path or engine.SETTINGS_PATH
+        self.settings_path = settings_path or paths.SETTINGS_PATH
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
@@ -113,7 +113,7 @@ class XynClaimAPI:
     ) -> PlannerSettings:
         """Apply one settings change without overwriting another process's update."""
         lock_path = self.settings_path.with_name(f".{self.settings_path.name}.lock")
-        with engine.exclusive_file_lock(lock_path):
+        with paths.exclusive_file_lock(lock_path):
             settings = load_settings(self.settings_path)
             updated = mutator(settings)
             save_settings(self.settings_path, updated)
@@ -122,8 +122,8 @@ class XynClaimAPI:
     def _safe_log(self, message: str, secret: str = "") -> None:
         safe = engine.redact_secret(str(message), secret)
         try:
-            with engine.exclusive_file_lock(engine.REPORT_DIR / ".live_log.lock"):
-                with engine.LIVE_LOG_PATH.open("a", encoding="utf-8", newline="\n") as live_log:
+            with paths.exclusive_file_lock(paths.REPORT_DIR / ".live_log.lock"):
+                with paths.LIVE_LOG_PATH.open("a", encoding="utf-8", newline="\n") as live_log:
                     live_log.write(safe + "\n")
         except OSError:
             # The in-app log remains authoritative if an external tailer locks the file.
@@ -227,10 +227,10 @@ class XynClaimAPI:
             settings = default_settings()
             settings_error = str(error)
         try:
-            with engine.exclusive_file_lock(engine.HISTORY_LOCK_PATH):
-                history = read_history(engine.HISTORY_PATH, limit=30)
+            with paths.exclusive_file_lock(paths.HISTORY_LOCK_PATH):
+                history = read_history(paths.HISTORY_PATH, limit=30)
         except OSError:
-            history = read_history(engine.HISTORY_PATH, limit=30)
+            history = read_history(paths.HISTORY_PATH, limit=30)
         with self._lock:
             elapsed = time.monotonic() - self._started_at if self._started_at is not None else self._elapsed_seconds
             minutes, seconds = divmod(int(elapsed), 60)
@@ -288,7 +288,7 @@ class XynClaimAPI:
         when it minimized, so the run can bring the window back afterwards.
         """
         user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, engine.APP_NAME)
+        hwnd = user32.FindWindowW(None, APP_NAME)
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if not hwnd or owner.value != os.getpid():
@@ -360,7 +360,7 @@ class XynClaimAPI:
 
     def reset_settings(self) -> dict[str, object]:
         lock_path = self.settings_path.with_name(f".{self.settings_path.name}.lock")
-        with engine.exclusive_file_lock(lock_path):
+        with paths.exclusive_file_lock(lock_path):
             try:
                 load_settings(self.settings_path)
             except SettingsError:
@@ -587,8 +587,8 @@ class XynClaimAPI:
 
     @staticmethod
     def _all_history() -> list[dict[str, object]]:
-        with engine.exclusive_file_lock(engine.HISTORY_LOCK_PATH):
-            records = read_history(engine.HISTORY_PATH, limit=1_000_000_000)
+        with paths.exclusive_file_lock(paths.HISTORY_LOCK_PATH):
+            records = read_history(paths.HISTORY_PATH, limit=1_000_000_000)
         for record in records:
             slots = record.get("slots")
             errors = record.get("errors")
@@ -687,7 +687,7 @@ class XynClaimAPI:
         if not isinstance(name, str) or not name:
             return None
         try:
-            root = engine.REPORT_DIR.resolve()
+            root = paths.REPORT_DIR.resolve()
             candidate = (root / name).resolve()
             return candidate if candidate.is_relative_to(root) and candidate.is_file() else None
         except (OSError, ValueError):
@@ -709,9 +709,9 @@ class XynClaimAPI:
         return {"data_uri": None}
 
     def open_reports_folder(self) -> dict[str, str]:
-        engine.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        os.startfile(engine.REPORT_DIR)
-        return {"path": str(engine.REPORT_DIR)}
+        paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        os.startfile(paths.REPORT_DIR)
+        return {"path": str(paths.REPORT_DIR)}
 
     def open_discord(self) -> dict[str, str]:
         # Fixed URL, so the page can't ask the backend to open anything else.
@@ -927,7 +927,7 @@ def _saved_window_position(screens: list[Any]) -> tuple[int, int] | None:
     bounds can reject a still-valid position, which only costs a centred window.
     """
     try:
-        saved = json.loads(engine.WINDOW_STATE_PATH.read_text(encoding="utf-8"))
+        saved = json.loads(paths.WINDOW_STATE_PATH.read_text(encoding="utf-8"))
         x, y = int(saved["x"]), int(saved["y"])
     except (OSError, ValueError, TypeError, KeyError):
         return None
@@ -949,8 +949,8 @@ def _csv_text(value: object) -> object:
 
 
 def _save_window_position(x: int, y: int) -> None:
-    engine.WINDOW_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    engine.WINDOW_STATE_PATH.write_text(json.dumps({"x": x, "y": y}), encoding="utf-8")
+    paths.WINDOW_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    paths.WINDOW_STATE_PATH.write_text(json.dumps({"x": x, "y": y}), encoding="utf-8")
 
 
 def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], None] | None = None) -> None:
@@ -978,7 +978,7 @@ def launch_webview(scheduled: bool = False, on_ready: Callable[[XynClaimAPI], No
         position = (max(screen.x, min(position[0], screen.x + screen.width - width)),
                     max(screen.y, min(position[1], screen.y + screen.height - height)))
     window = webview.create_window(
-        engine.APP_NAME,
+        APP_NAME,
         url=document_url,
         width=width,
         height=height,

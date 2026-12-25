@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, paths
 from test_core import bare_runner
 
 def settings_with_level(level):
@@ -34,7 +34,7 @@ def test_missing_settings_file_reads_as_unknown(tmp_path):
 
 
 def graphics_run(run_environment, level, **attrs):
-    claimer.ROBLOX_SETTINGS_PATH.write_text(settings_with_level(level), encoding="utf-8")
+    paths.ROBLOX_SETTINGS_PATH.write_text(settings_with_level(level), encoding="utf-8")
     runner = run_environment(**{"low_graphics": True, **attrs})
     runner.tap = mock.Mock()
     runner.require_focus = mock.Mock()
@@ -53,7 +53,7 @@ def test_low_graphics_presses_down_to_1_then_back_to_the_players_level(run_envir
 
     assert not report.errors
     assert presses(runner) == [(("f10",), {"modifier": "shift"})] * 9 + [(("f10",), {})] * 6
-    assert not claimer.GRAPHICS_RESTORE_PATH.exists()
+    assert not paths.GRAPHICS_RESTORE_PATH.exists()
 
 
 def test_automatic_graphics_is_left_alone(run_environment):
@@ -78,7 +78,7 @@ def test_a_failed_restore_leaves_a_note_and_the_next_run_raises_it_back(run_envi
     assert not retry.run().errors
     assert presses(retry)[-5:] == [(("f10",), {})] * 5
     assert len(presses(retry)) == 9 + 5
-    assert not claimer.GRAPHICS_RESTORE_PATH.exists()
+    assert not paths.GRAPHICS_RESTORE_PATH.exists()
 
 
 def test_graphics_are_raised_before_roblox_closes(run_environment):

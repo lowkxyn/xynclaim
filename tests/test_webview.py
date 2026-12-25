@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from xynclaim import engine
+from xynclaim import engine, paths
 from xynclaim import bridge
 from xynclaim.settings import default_settings, load_settings, save_settings
 
@@ -125,7 +125,7 @@ class WebviewAPITests(unittest.TestCase):
         api._worker = mock.MagicMock()
         api._worker.is_alive.return_value = True
         with mock.patch.object(api, "_safe_log", wraps=api._safe_log), mock.patch.object(
-            engine, "exclusive_file_lock"
+            paths, "exclusive_file_lock"
         ), mock.patch.object(Path, "open", mock.mock_open()):
             api.stop_run()
             api._safe_log("Slot 1: launching Roblox")
@@ -183,7 +183,7 @@ class WebviewAPITests(unittest.TestCase):
         api = self.make_api()
         with mock.patch.object(engine, "load_claim_state", return_value={}), mock.patch.object(
             engine, "DBOGRunner", side_effect=RuntimeError("error launching Roblox")
-        ), mock.patch.object(engine, "exclusive_file_lock"), mock.patch.object(Path, "open", mock.mock_open()):
+        ), mock.patch.object(paths, "exclusive_file_lock"), mock.patch.object(Path, "open", mock.mock_open()):
             api.start_run({"slot_count": 1, "slots": [1]})
             api._worker.join(2)
         self.assertEqual(api._status, "failed")
@@ -367,7 +367,7 @@ class WebviewAPITests(unittest.TestCase):
             except Exception as error:
                 errors.append(error)
 
-        with mock.patch.object(bridge.engine, "exclusive_file_lock", exclusive_transaction_lock), mock.patch.object(
+        with mock.patch.object(paths, "exclusive_file_lock", exclusive_transaction_lock), mock.patch.object(
             bridge, "save_settings", side_effect=pause_first_save
         ):
             notification_writer = threading.Thread(target=disable_notifications)

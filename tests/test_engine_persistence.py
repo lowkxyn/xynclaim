@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, paths
 from test_core import bare_runner
 from xynclaim.history import read_history
 
@@ -52,7 +52,7 @@ def test_broken_day_one_is_not_evidence_of_pending_day_fourteen_acceptance(engin
 
 def test_healthy_advanced_panel_preserves_the_pending_attempt_time(engine_files):
     attempted = "2026-09-29T01:20:00+00:00"
-    claimer.CLAIM_STATE_PATH.write_text(json.dumps({"1": {
+    paths.CLAIM_STATE_PATH.write_text(json.dumps({"1": {
         "next_day": 5, "pending_claim": {"day": 5, "started_utc": attempted},
     }}), encoding="utf-8")
     runner = pending_runner(6)
@@ -70,12 +70,12 @@ def test_healthy_advanced_panel_preserves_the_pending_attempt_time(engine_files)
 @pytest.mark.parametrize("tail", [b'{"started_utc":', b'{"message":"\xe2\x82'])
 def test_truncated_history_tail_cannot_swallow_the_next_report(engine_files, tail):
     previous = {"started_utc": "previous", "slots": []}
-    claimer.HISTORY_PATH.write_bytes(json.dumps(previous).encode() + b"\n" + tail)
+    paths.HISTORY_PATH.write_bytes(json.dumps(previous).encode() + b"\n" + tail)
     report = claimer.RunReport("test", "new", "end", 1, "owner", "test", 1, [], [])
 
     claimer.save_report(report)
 
-    assert [record["started_utc"] for record in read_history(claimer.HISTORY_PATH)] == ["previous", "new"]
+    assert [record["started_utc"] for record in read_history(paths.HISTORY_PATH)] == ["previous", "new"]
 
 
 def test_ctrl_c_saves_already_completed_slots(run_environment):
@@ -98,7 +98,7 @@ def test_completed_slot_is_durable_before_the_next_slot_can_crash(run_environmen
     def process(slot):
         if slot == 1:
             return claimer.SlotResult(1, "claimed_unverified", 5, 1)
-        observed.extend(read_history(claimer.HISTORY_PATH))
+        observed.extend(read_history(paths.HISTORY_PATH))
         raise SystemExit("simulated process exit")
 
     runner.process_slot.side_effect = process
@@ -115,7 +115,7 @@ def test_boolean_pending_day_is_not_a_valid_day():
 
 @pytest.mark.parametrize("pending, visible_day", [({"day": True}, 2), ({"day": 5}, 6), ("invalid", 6)])
 def test_invalid_pending_records_cannot_authorize_claims(engine_files, pending, visible_day):
-    claimer.CLAIM_STATE_PATH.write_text(json.dumps({"1": {"pending_claim": pending}}), encoding="utf-8")
+    paths.CLAIM_STATE_PATH.write_text(json.dumps({"1": {"pending_claim": pending}}), encoding="utf-8")
     runner = pending_runner(visible_day)
 
     with pytest.raises(errors.SlotHeld):
@@ -146,19 +146,19 @@ def test_partial_checkpoint_updates_then_promotes_without_counting_twice(engine_
     claimer.save_partial_report(report)
     report.slots.append(claimer.SlotResult(2, "claimed_verified", 5, 1))
     claimer.save_partial_report(report)
-    records = read_history(claimer.HISTORY_PATH)
+    records = read_history(paths.HISTORY_PATH)
     assert len(records) == 1 and len(records[0]["slots"]) == 2
     assert len(list(engine_files.glob("partial_run_*.json"))) == 1
 
     claimer.save_report(report)
 
-    records = read_history(claimer.HISTORY_PATH)
+    records = read_history(paths.HISTORY_PATH)
     assert len(records) == 1 and len(records[0]["slots"]) == 2
     assert not list(engine_files.glob("partial_run_*.json"))
     assert "in_progress" not in records[0]
     # A failed checkpoint deletion after finalization must not double totals.
     claimer.save_partial_report(report)
-    assert len(read_history(claimer.HISTORY_PATH)) == 1
+    assert len(read_history(paths.HISTORY_PATH)) == 1
 
 
 def test_checkpoint_write_failure_stops_before_another_slot(run_environment, monkeypatch):
@@ -205,7 +205,7 @@ def test_failed_atomic_checkpoint_replace_keeps_the_previous_complete_record(eng
 
 def test_readable_history_survives_unavailable_checkpoint_directory(engine_files, monkeypatch):
     previous = {"started_utc": "previous", "slots": []}
-    claimer.HISTORY_PATH.write_text(json.dumps(previous) + "\n", encoding="utf-8")
+    paths.HISTORY_PATH.write_text(json.dumps(previous) + "\n", encoding="utf-8")
     monkeypatch.setattr(Path, "glob", mock.Mock(side_effect=OSError("directory unavailable")))
 
-    assert read_history(claimer.HISTORY_PATH) == [previous]
+    assert read_history(paths.HISTORY_PATH) == [previous]

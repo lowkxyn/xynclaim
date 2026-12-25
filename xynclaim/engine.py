@@ -4,16 +4,13 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
-import msvcrt
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -25,7 +22,7 @@ import mss
 import numpy as np
 import pydirectinput
 
-from xynclaim import APP_VERSION, ocr
+from xynclaim import APP_NAME, APP_VERSION, ocr, paths
 from xynclaim.errors import (
     FocusLost,
     JoinCodeRejected,
@@ -36,25 +33,8 @@ from xynclaim.errors import (
 )
 
 
-APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-REFERENCE_DIR = APP_DIR / "assets" / "reference"
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA", APP_DIR)) / "XynClaim"
-REPORT_DIR = DATA_DIR / "reports"
-LIVE_LOG_PATH = REPORT_DIR / "live_run.log"
-HISTORY_PATH = REPORT_DIR / "history.jsonl"
-CLAIM_STATE_PATH = DATA_DIR / "claim_state.json"
-SETTINGS_PATH = DATA_DIR / "settings.json"
-WINDOW_STATE_PATH = DATA_DIR / "window.json"
-ROBLOX_SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA", APP_DIR)) / "Roblox" / "GlobalBasicSettings_13.xml"
-GRAPHICS_RESTORE_PATH = DATA_DIR / "graphics_restore.json"
 GRAPHICS_BARS = 10
-STATE_LOCK_PATH = DATA_DIR / ".claim_state.lock"
-HISTORY_LOCK_PATH = REPORT_DIR / ".history.lock"
-MIGRATION_LOCK_PATH = DATA_DIR / ".migration.lock"
-LEGACY_REPORT_DIR = APP_DIR / "reports"
-LEGACY_CLAIM_STATE_PATH = APP_DIR / "claim_state.json"
 GAME_URI = "roblox://placeId=4195834406"
-APP_NAME = "XynClaim"
 SCREEN_WIDTH = 1920
 SCREEN_HEIGHT = 1080
 MAX_DIAGNOSTICS = 10
@@ -122,17 +102,6 @@ def _configure_winapi() -> None:
 
 _configure_winapi()
 
-
-def migrate_legacy_data() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with exclusive_file_lock(MIGRATION_LOCK_PATH):
-        if not CLAIM_STATE_PATH.exists() and LEGACY_CLAIM_STATE_PATH.exists():
-            temporary = CLAIM_STATE_PATH.with_name(f".{CLAIM_STATE_PATH.name}.migration.tmp")
-            shutil.copy2(LEGACY_CLAIM_STATE_PATH, temporary)
-            os.replace(temporary, CLAIM_STATE_PATH)
-        if not REPORT_DIR.exists() and LEGACY_REPORT_DIR.exists():
-            shutil.copytree(LEGACY_REPORT_DIR, REPORT_DIR)
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
 DAILY_REWARDS = {
     1: "10 min 2× XP",
@@ -235,59 +204,27 @@ def redact_secret(value: str, secret: str) -> str:
 
 def prune_report_files(pattern: str, keep: int) -> None:
     files = sorted(
-        REPORT_DIR.glob(pattern), key=lambda path: path.stat().st_mtime_ns, reverse=True
+        paths.REPORT_DIR.glob(pattern), key=lambda path: path.stat().st_mtime_ns, reverse=True
     )
     for path in files[keep:]:
         path.unlink(missing_ok=True)
 
 
 def trim_history_file() -> None:
-    if not HISTORY_PATH.exists() or HISTORY_PATH.stat().st_size <= MAX_HISTORY_BYTES:
+    if not paths.HISTORY_PATH.exists() or paths.HISTORY_PATH.stat().st_size <= MAX_HISTORY_BYTES:
         return
-    with HISTORY_PATH.open("rb") as history:
+    with paths.HISTORY_PATH.open("rb") as history:
         history.seek(-MAX_HISTORY_BYTES, os.SEEK_END)
         tail = history.read()
     newline = tail.find(b"\n")
     if newline >= 0:
         tail = tail[newline + 1 :]
-    temporary = HISTORY_PATH.with_name(f".{HISTORY_PATH.name}.{os.getpid()}.tmp")
+    temporary = paths.HISTORY_PATH.with_name(f".{paths.HISTORY_PATH.name}.{os.getpid()}.tmp")
     try:
         temporary.write_bytes(tail)
-        os.replace(temporary, HISTORY_PATH)
+        os.replace(temporary, paths.HISTORY_PATH)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def atomic_write_text(path: Path, content: str) -> None:
-    """Replace a text file only after its complete contents reach disk."""
-    temporary = path.with_name(
-        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        with temporary.open("w", encoding="utf-8", newline="\n") as output:
-            output.write(content)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-@contextmanager
-def exclusive_file_lock(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as lock_file:
-        lock_file.seek(0, os.SEEK_END)
-        if lock_file.tell() == 0:
-            lock_file.write(b"0")
-            lock_file.flush()
-        lock_file.seek(0)
-        msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-        try:
-            yield
-        finally:
-            lock_file.seek(0)
-            msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def find_roblox_executable() -> str | None:
@@ -693,13 +630,13 @@ class RunReport:
 
 class VisualDetector:
     def __init__(self) -> None:
-        missing = [spec.reference for spec in ANCHORS.values() if not (REFERENCE_DIR / spec.reference).exists()]
+        missing = [spec.reference for spec in ANCHORS.values() if not (paths.REFERENCE_DIR / spec.reference).exists()]
         if missing:
             raise FileNotFoundError(f"Missing screen references: {', '.join(sorted(set(missing)))}")
 
         self.templates: dict[str, np.ndarray] = {}
         for name, spec in ANCHORS.items():
-            reference = cv2.imread(str(REFERENCE_DIR / spec.reference), cv2.IMREAD_GRAYSCALE)
+            reference = cv2.imread(str(paths.REFERENCE_DIR / spec.reference), cv2.IMREAD_GRAYSCALE)
             if reference is None:
                 raise RuntimeError(f"Couldn't read {spec.reference}")
             x1, y1, x2, y2 = spec.template_rect
@@ -1002,7 +939,7 @@ def release_display_awake() -> None:
 def read_saved_quality_level(path: Path | None = None) -> int | None:
     """Roblox's SavedQualityLevel: 0 is Automatic, 1-10 are the Manual graphics bars."""
     try:
-        root = ET.parse(path or ROBLOX_SETTINGS_PATH).getroot()
+        root = ET.parse(path or paths.ROBLOX_SETTINGS_PATH).getroot()
     except (OSError, ET.ParseError):
         return None
     for item in root.iter():
@@ -1017,20 +954,20 @@ def read_saved_quality_level(path: Path | None = None) -> int | None:
 
 def load_graphics_note(path: Path | None = None) -> int | None:
     try:
-        level = json.loads((path or GRAPHICS_RESTORE_PATH).read_text(encoding="utf-8"))["level"]
+        level = json.loads((path or paths.GRAPHICS_RESTORE_PATH).read_text(encoding="utf-8"))["level"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return level if isinstance(level, int) and 1 <= level <= GRAPHICS_BARS else None
 
 
 def save_graphics_note(level: int, path: Path | None = None) -> None:
-    note = path or GRAPHICS_RESTORE_PATH
+    note = path or paths.GRAPHICS_RESTORE_PATH
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(json.dumps({"level": level}), encoding="utf-8")
 
 
 def clear_graphics_note(path: Path | None = None) -> None:
-    (path or GRAPHICS_RESTORE_PATH).unlink(missing_ok=True)
+    (path or paths.GRAPHICS_RESTORE_PATH).unlink(missing_ok=True)
 
 
 def mute_process_audio(process_id: int) -> list[tuple[object, bool]]:
@@ -1628,8 +1565,8 @@ class DBOGRunner:
             kernel32.CloseHandle(mutex)
             raise RuntimeError("Another XynClaim run is already controlling Roblox")
         self.run_mutex = mutex
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        LIVE_LOG_PATH.write_text(
+        paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        paths.LIVE_LOG_PATH.write_text(
             f"--- {APP_NAME} run {datetime.now(timezone.utc).isoformat()} ---\n",
             encoding="utf-8",
         )
@@ -1741,10 +1678,10 @@ class DBOGRunner:
         current_geometry = _client_geometry(self.geometry.hwnd) if self.geometry else None
         if current_geometry != self.geometry:
             raise RuntimeError("Roblox geometry changed; diagnostic capture was discarded")
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
         safe_label = re.sub(r"[^a-z0-9_-]+", "_", label.lower()).strip("_") or "state"
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        path = REPORT_DIR / f"diagnostic_{stamp}_{safe_label}.png"
+        path = paths.REPORT_DIR / f"diagnostic_{stamp}_{safe_label}.png"
         redacted = screen.copy()
         redacted[0:115, 0:650] = 0
         redacted[405:605, 1375:1665] = 0  # pre-October 2026 code field
@@ -1778,9 +1715,9 @@ class DBOGRunner:
         return [], screen
 
     def save_receipt_region(self, screen: np.ndarray, slot: int) -> Path:
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        path = REPORT_DIR / f"receipt_{stamp}_slot_{slot:02d}.png"
+        path = paths.REPORT_DIR / f"receipt_{stamp}_slot_{slot:02d}.png"
         top, bottom, left, right = RECEIPT_REGION
         receipt = screen[top:bottom, left:right, :3]
         if not cv2.imwrite(str(path), receipt):
@@ -3103,14 +3040,14 @@ class DBOGRunner:
 
 
 def _load_claim_state_unlocked() -> dict[str, dict[str, object]]:
-    if not CLAIM_STATE_PATH.exists():
+    if not paths.CLAIM_STATE_PATH.exists():
         return {}
     try:
-        state = json.loads(CLAIM_STATE_PATH.read_text(encoding="utf-8"))
+        state = json.loads(paths.CLAIM_STATE_PATH.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        backup = CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
-        CLAIM_STATE_PATH.replace(backup)
+        backup = paths.CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
+        paths.CLAIM_STATE_PATH.replace(backup)
         raise RuntimeError(
             f"Claim state was corrupt and was preserved as {backup.name}"
         ) from error
@@ -3119,8 +3056,8 @@ def _load_claim_state_unlocked() -> dict[str, dict[str, object]]:
         for key, record in state.items()
     ):
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        backup = CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
-        CLAIM_STATE_PATH.replace(backup)
+        backup = paths.CLAIM_STATE_PATH.with_name(f"claim_state.corrupt_{stamp}.json")
+        paths.CLAIM_STATE_PATH.replace(backup)
         raise RuntimeError(
             f"Claim state had an invalid structure and was preserved as {backup.name}"
         )
@@ -3128,13 +3065,13 @@ def _load_claim_state_unlocked() -> dict[str, dict[str, object]]:
 
 
 def load_claim_state() -> dict[str, dict[str, object]]:
-    with exclusive_file_lock(STATE_LOCK_PATH):
+    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
         return _load_claim_state_unlocked()
 
 
 def _write_claim_state_unlocked(state: dict[str, dict[str, object]]) -> None:
-    temporary = CLAIM_STATE_PATH.with_name(
-        f".{CLAIM_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    temporary = paths.CLAIM_STATE_PATH.with_name(
+        f".{paths.CLAIM_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     )
     try:
         with temporary.open("w", encoding="utf-8", newline="\n") as state_file:
@@ -3142,7 +3079,7 @@ def _write_claim_state_unlocked(state: dict[str, dict[str, object]]) -> None:
             state_file.write("\n")
             state_file.flush()
             os.fsync(state_file.fileno())
-        os.replace(temporary, CLAIM_STATE_PATH)
+        os.replace(temporary, paths.CLAIM_STATE_PATH)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -3161,7 +3098,7 @@ def mark_pending_claim(slot: int, day: int) -> None:
     """Atomically preserve evidence immediately before the irreversible click."""
     if not 1 <= slot <= 12 or not 1 <= day <= 14:
         raise ValueError("Pending claim slot/day is out of range")
-    with exclusive_file_lock(STATE_LOCK_PATH):
+    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
         state = _load_claim_state_unlocked()
         record = dict(state.get(str(slot), {}))
         record["pending_claim"] = {
@@ -3174,7 +3111,7 @@ def mark_pending_claim(slot: int, day: int) -> None:
 
 def clear_pending_claim(slot: int) -> None:
     """Remove only a provably unsent intent, preserving the prior claim record."""
-    with exclusive_file_lock(STATE_LOCK_PATH):
+    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
         state = _load_claim_state_unlocked()
         record = state.get(str(slot), {})
         if "pending_claim" in record:
@@ -3190,7 +3127,7 @@ def update_claim_state(
     claimed_utc: str | None = None,
 ) -> None:
     next_day = 1 if day == 14 else day + 1
-    with exclusive_file_lock(STATE_LOCK_PATH):
+    with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
         state = _load_claim_state_unlocked()
         state[str(slot)] = {
             "claimed_day": day,
@@ -3263,30 +3200,30 @@ def render_text_report(report: RunReport) -> str:
 
 def partial_report_path(report: RunReport) -> Path:
     stamp = re.sub(r"[^a-zA-Z0-9_-]", "_", report.started_utc)
-    return REPORT_DIR / f"partial_run_{stamp}.json"
+    return paths.REPORT_DIR / f"partial_run_{stamp}.json"
 
 
 def save_partial_report(report: RunReport) -> None:
     """Keep completed slots durable without adding a second run to history."""
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     payload = asdict(report)
     payload["in_progress"] = True
-    with exclusive_file_lock(REPORT_DIR / ".reports.lock"):
-        atomic_write_text(partial_report_path(report), json.dumps(payload, indent=2) + "\n")
+    with paths.exclusive_file_lock(paths.REPORT_DIR / ".reports.lock"):
+        paths.atomic_write_text(partial_report_path(report), json.dumps(payload, indent=2) + "\n")
 
 
 def save_report(report: RunReport) -> tuple[Path, Path]:
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
-    json_path = REPORT_DIR / f"run_{stamp}.json"
-    text_path = REPORT_DIR / f"run_{stamp}.txt"
+    json_path = paths.REPORT_DIR / f"run_{stamp}.json"
+    text_path = paths.REPORT_DIR / f"run_{stamp}.txt"
 
     payload = asdict(report)
-    with exclusive_file_lock(REPORT_DIR / ".reports.lock"):
-        atomic_write_text(json_path, json.dumps(payload, indent=2) + "\n")
-        atomic_write_text(text_path, render_text_report(report))
-        with exclusive_file_lock(HISTORY_LOCK_PATH):
-            with HISTORY_PATH.open("a+b") as history:
+    with paths.exclusive_file_lock(paths.REPORT_DIR / ".reports.lock"):
+        paths.atomic_write_text(json_path, json.dumps(payload, indent=2) + "\n")
+        paths.atomic_write_text(text_path, render_text_report(report))
+        with paths.exclusive_file_lock(paths.HISTORY_LOCK_PATH):
+            with paths.HISTORY_PATH.open("a+b") as history:
                 if history.tell():
                     history.seek(-1, os.SEEK_END)
                     if history.read(1) != b"\n":
@@ -3331,14 +3268,14 @@ def parse_slots(value: str) -> list[int]:
 
 def console_log(message: str) -> None:
     line = f"[{datetime.now().strftime('%H:%M:%S')}] {message}"
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    with LIVE_LOG_PATH.open("a", encoding="utf-8") as log_file:
+    paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    with paths.LIVE_LOG_PATH.open("a", encoding="utf-8") as log_file:
         log_file.write(line + "\n")
     print(line, flush=True)
 
 
 def main() -> int:
-    migrate_legacy_data()
+    paths.migrate_legacy_data()
     parser = argparse.ArgumentParser(
         prog="python -m xynclaim.engine",
         description="Claim Dragon Generations dailies by slot",
@@ -3401,7 +3338,7 @@ def main() -> int:
                 f"selected slots exceed --slot-count {args.slot_count}: "
                 + ", ".join(map(str, unavailable))
             )
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)
         server_code = ""
         access_mode = "owner"
         server_profile = "My private server"
@@ -3418,7 +3355,7 @@ def main() -> int:
         try:
             from xynclaim.settings import load_settings
 
-            settings = load_settings(SETTINGS_PATH, args.slot_count)
+            settings = load_settings(paths.SETTINGS_PATH, args.slot_count)
             run_display = settings.run_monitor
             mute_roblox = settings.mute_roblox
             low_graphics = settings.low_graphics

@@ -11,7 +11,7 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import APP_NAME, errors, paths
 
 
 def bare_runner(**attrs):
@@ -181,8 +181,8 @@ class PersistenceTests(unittest.TestCase):
             root = Path(temporary_directory)
             state_path = root / "claim_state.json"
             lock_path = root / ".claim_state.lock"
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", state_path), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", lock_path
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
+                paths, "STATE_LOCK_PATH", lock_path
             ):
                 claimer.update_claim_state(2, 14)
                 state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -196,8 +196,8 @@ class PersistenceTests(unittest.TestCase):
             root = Path(temporary_directory)
             state_path = root / "claim_state.json"
             state_path.write_text("{broken", encoding="utf-8")
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", state_path), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaisesRegex(RuntimeError, "preserved"):
                     claimer.load_claim_state()
@@ -228,9 +228,9 @@ class PersistenceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            with mock.patch.object(claimer, "REPORT_DIR", root), mock.patch.object(
-                claimer, "HISTORY_PATH", root / "history.jsonl"
-            ), mock.patch.object(claimer, "HISTORY_LOCK_PATH", root / ".history.lock"):
+            with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
+                paths, "HISTORY_PATH", root / "history.jsonl"
+            ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
                 claimer.save_report(report)
                 claimer.save_report(report)
                 history = (root / "history.jsonl").read_text(encoding="utf-8").splitlines()
@@ -242,8 +242,8 @@ class PersistenceTests(unittest.TestCase):
     def test_update_claim_state_wraps_day_14_to_day_1(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 claimer.update_claim_state(1, 14)
                 state = claimer.load_claim_state()
@@ -255,8 +255,8 @@ class PersistenceTests(unittest.TestCase):
     def test_missing_claim_state_file_returns_empty_dict(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", root / "claim_state.json"), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 self.assertEqual(claimer.load_claim_state(), {})
 
@@ -265,8 +265,8 @@ class PersistenceTests(unittest.TestCase):
             root = Path(temporary_directory)
             state_path = root / "claim_state.json"
             state_path.write_text("[1, 2, 3]", encoding="utf-8")
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", state_path), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaises(RuntimeError):
                     claimer.load_claim_state()
@@ -278,8 +278,8 @@ class PersistenceTests(unittest.TestCase):
             root = Path(temporary_directory)
             state_path = root / "claim_state.json"
             state_path.write_bytes(b'{"slot": "\xff"}')
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", state_path), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 with self.assertRaisesRegex(RuntimeError, "corrupt"):
                     claimer.load_claim_state()
@@ -315,9 +315,9 @@ class PersistenceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            with mock.patch.object(claimer, "REPORT_DIR", root), mock.patch.object(
-                claimer, "HISTORY_PATH", root / "history.jsonl"
-            ), mock.patch.object(claimer, "HISTORY_LOCK_PATH", root / ".history.lock"):
+            with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
+                paths, "HISTORY_PATH", root / "history.jsonl"
+            ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
                 json_path, text_path = claimer.save_report(report)
                 text = text_path.read_text(encoding="utf-8")
                 payload = json.loads(json_path.read_text(encoding="utf-8"))
@@ -341,9 +341,9 @@ class PersistenceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            with mock.patch.object(claimer, "REPORT_DIR", root), mock.patch.object(
-                claimer, "HISTORY_PATH", root / "history.jsonl"
-            ), mock.patch.object(claimer, "HISTORY_LOCK_PATH", root / ".history.lock"):
+            with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
+                paths, "HISTORY_PATH", root / "history.jsonl"
+            ), mock.patch.object(paths, "HISTORY_LOCK_PATH", root / ".history.lock"):
                 json_path, text_path = claimer.save_report(report)
 
             self.assertTrue(json_path.is_file())
@@ -1078,8 +1078,8 @@ class WindowLifecycleTests(unittest.TestCase):
             kernel32 = mock.MagicMock()
             kernel32.CreateMutexW.return_value = 55
             runner = bare_runner()
-            with mock.patch.object(claimer, "REPORT_DIR", root), mock.patch.object(
-                claimer, "LIVE_LOG_PATH", live_log
+            with mock.patch.object(paths, "REPORT_DIR", root), mock.patch.object(
+                paths, "LIVE_LOG_PATH", live_log
             ), mock.patch.object(ctypes.windll, "kernel32", kernel32):
                 kernel32.GetLastError.return_value = 183
                 with self.assertRaisesRegex(RuntimeError, "already controlling"):
@@ -1090,7 +1090,7 @@ class WindowLifecycleTests(unittest.TestCase):
                 runner.acquire_run_mutex()
 
             self.assertTrue(live_log.exists())
-            self.assertIn(claimer.APP_NAME, live_log.read_text(encoding="utf-8"))
+            self.assertIn(APP_NAME, live_log.read_text(encoding="utf-8"))
             kernel32.CloseHandle.assert_called_once_with(55)
 
 
@@ -1461,8 +1461,8 @@ class FinalAuditRegressionTests(unittest.TestCase):
             state_path.write_text(
                 json.dumps({"1": {"claimed_day": 4, "next_day": 5}}), encoding="utf-8"
             )
-            with mock.patch.object(claimer, "CLAIM_STATE_PATH", state_path), mock.patch.object(
-                claimer, "STATE_LOCK_PATH", root / ".claim_state.lock"
+            with mock.patch.object(paths, "CLAIM_STATE_PATH", state_path), mock.patch.object(
+                paths, "STATE_LOCK_PATH", root / ".claim_state.lock"
             ):
                 claimer.mark_pending_claim(1, 5)
                 state = claimer.load_claim_state()

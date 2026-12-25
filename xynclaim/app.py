@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from xynclaim import engine
+from xynclaim import engine, paths
 from xynclaim import schedule
 from xynclaim.settings import SettingsError, default_settings, load_settings
 from xynclaim.bridge import XynClaimAPI, launch_webview
@@ -71,11 +71,11 @@ def main(argv: list[str] | None = None) -> None:
     if any(argument != "--scheduled" for argument in arguments):
         raise SystemExit("Usage: xynclaim_app.py [--scheduled]")
     scheduled = "--scheduled" in arguments
-    engine.migrate_legacy_data()
+    paths.migrate_legacy_data()
     schedule_error = ""
     settings_valid = True
     try:
-        settings = load_settings(engine.SETTINGS_PATH)
+        settings = load_settings(paths.SETTINGS_PATH)
     except SettingsError as error:
         settings = default_settings()
         schedule_error = str(error)

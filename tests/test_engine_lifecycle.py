@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, paths
 
 
 REAL_GEOMETRY_WAIT = claimer.wait_for_stable_geometry
@@ -124,7 +124,7 @@ def test_stopped_geometry_poll_exits_before_window_changes(run_environment, monk
 
 
 def test_cli_corrupt_settings_fail_before_runner_construction(engine_files, monkeypatch, capsys):
-    monkeypatch.setattr(claimer, "migrate_legacy_data", mock.Mock())
+    monkeypatch.setattr(paths, "migrate_legacy_data", mock.Mock())
     monkeypatch.setattr("xynclaim.settings.load_settings", mock.Mock(side_effect=ValueError("corrupt settings")))
     runner = mock.Mock()
     runner.return_value.run.return_value = claimer.RunReport("test", "start", "end", 0, "owner", "test", 2, [], [])

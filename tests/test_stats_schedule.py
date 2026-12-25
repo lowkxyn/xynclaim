@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from xynclaim import engine
+from xynclaim import engine, paths
 from xynclaim import app as xynclaim_app
 from xynclaim import schedule
 from xynclaim.settings import default_settings, load_settings, save_settings
@@ -117,7 +117,7 @@ def test_receipt_rejects_traversal(tmp_path, monkeypatch):
     report_dir.mkdir()
     (tmp_path / "secret.png").write_bytes(b"secret")
     (report_dir / "receipt.png").write_bytes(b"png")
-    monkeypatch.setattr("xynclaim.bridge.engine.REPORT_DIR", report_dir)
+    monkeypatch.setattr("xynclaim.paths.REPORT_DIR", report_dir)
     api = XynClaimAPI(tmp_path / "settings.json")
     monkeypatch.setattr(api, "_all_history", lambda: [run_record("run", [
         dict(slot(1, "item"), receipt_image="../secret.png"),
@@ -171,7 +171,7 @@ def test_enabled_schedule_registers_xml_with_mocked_subprocess():
 
 def test_task_registration_failure_still_opens_window():
     settings = replace(default_settings(), schedule_enabled=True)
-    with mock.patch.object(xynclaim_app.engine, "migrate_legacy_data"), mock.patch.object(
+    with mock.patch.object(paths, "migrate_legacy_data"), mock.patch.object(
         xynclaim_app, "load_settings", return_value=settings
     ), mock.patch.object(xynclaim_app.schedule, "sync_task", side_effect=RuntimeError("denied")), mock.patch.object(
         xynclaim_app, "launch_webview"
@@ -206,8 +206,8 @@ def test_stats_ignores_unhashable_status_and_invalid_durations():
 def test_history_endpoints_ignore_invalid_slots(tmp_path, monkeypatch, slots):
     history = tmp_path / "history.jsonl"
     history.write_text(json.dumps(run_record("2026-09-28T12:00:00+00:00", slots)) + '\n{"partial":', encoding="utf-8")
-    monkeypatch.setattr(engine, "HISTORY_PATH", history)
-    monkeypatch.setattr(engine, "HISTORY_LOCK_PATH", tmp_path / ".history.lock")
+    monkeypatch.setattr(paths, "HISTORY_PATH", history)
+    monkeypatch.setattr(paths, "HISTORY_LOCK_PATH", tmp_path / ".history.lock")
     monkeypatch.setattr(engine, "load_claim_state", lambda: {})
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     api = XynClaimAPI(tmp_path / "settings.json")
@@ -301,7 +301,7 @@ def test_receipt_ignores_invalid_filename_and_deleted_file(tmp_path, monkeypatch
     report_dir = tmp_path / "reports"
     report_dir.mkdir()
     (report_dir / "receipt.png").write_bytes(b"png")
-    monkeypatch.setattr(engine, "REPORT_DIR", report_dir)
+    monkeypatch.setattr(paths, "REPORT_DIR", report_dir)
     api = XynClaimAPI(tmp_path / "settings.json")
     monkeypatch.setattr(api, "_all_history", lambda: [run_record("run", [
         dict(slot(1, "item"), receipt_image="bad\0.png"),
