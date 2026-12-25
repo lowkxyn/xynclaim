@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import paths, pc_settings, roblox_window, window_size
+from xynclaim import paths, pc_settings, roblox_window, vision, window_size
 from test_core import bare_runner
 
 
@@ -43,7 +43,7 @@ def run_environment(monkeypatch, engine_files):
     monkeypatch.setattr(roblox_window, "wait_for_stable_geometry", mock.Mock(return_value=geometry))
     monkeypatch.setattr(roblox_window, "focus_roblox", mock.Mock(return_value=True))
     monkeypatch.setattr(window_size, "prepare_roblox_window", mock.Mock(return_value=(geometry, None)))
-    monkeypatch.setattr(claimer, "ScreenCapture", mock.Mock(side_effect=lambda _geometry: mock.Mock()))
+    monkeypatch.setattr(vision, "ScreenCapture", mock.Mock(side_effect=lambda _geometry: mock.Mock()))
     monkeypatch.setattr(claimer, "save_report", mock.Mock())
 
     def make_runner(**attrs):

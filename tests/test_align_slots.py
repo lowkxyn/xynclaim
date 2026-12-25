@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from xynclaim import bridge, engine, errors, mouse_keyboard
+from xynclaim import bridge, engine, errors, mouse_keyboard, vision
 from xynclaim.settings import (
     SettingsError, default_settings, load_settings, save_settings,
     order_sequence_slots, plan_sequence_claims, recorded_day_today,
@@ -173,7 +173,7 @@ def test_chain_waits_if_target_was_held(monkeypatch):
 
 
 def test_runner_reorders_dependencies_and_rejects_cycles():
-    with mock.patch.object(engine, "VisualDetector"), mock.patch.object(mouse_keyboard, "DirectInput"):
+    with mock.patch.object(vision, "VisualDetector"), mock.patch.object(mouse_keyboard, "DirectInput"):
         runner = engine.DBOGRunner([3, 2, 1], lambda _: None,
                                    slot_mismatch_policies={2: "align", 3: "align"},
                                    sequence_align_targets={2: 1, 3: 2})

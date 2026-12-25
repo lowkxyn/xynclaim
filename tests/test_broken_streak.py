@@ -6,7 +6,7 @@ import cv2
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors
+from xynclaim import errors, vision
 
 
 def captured_panel(name='daily_panel_2026_claim_day1.png'):
@@ -20,14 +20,14 @@ def test_real_broken_streak_panel_reads_day_one_and_offers_paid_restore():
     assert claimer.DBOGRunner.read_claim_button(frame) == 1
     assert claimer.DBOGRunner.detect_claim_day(frame) == 1
     assert claimer.DBOGRunner.read_streak(frame) == 0
-    assert claimer.VisualDetector().matches(frame, 'restore_streak')[0]
+    assert vision.VisualDetector().matches(frame, 'restore_streak')[0]
 
 
 def test_absent_restore_button_does_not_reset_normal_day():
     frame = captured_panel()
-    left, top, right, bottom = claimer.ANCHORS['restore_streak'].search_rect
+    left, top, right, bottom = vision.ANCHORS['restore_streak'].search_rect
     frame[top:bottom, left:right] = 0
-    assert not claimer.VisualDetector().matches(frame, 'restore_streak')[0]
+    assert not vision.VisualDetector().matches(frame, 'restore_streak')[0]
     assert claimer.DBOGRunner.detect_claim_day(frame) == 1
 
 
@@ -35,7 +35,7 @@ def test_claimed_button_has_no_claim_day_and_panel_stays_open():
     frame = captured_panel('daily_panel_2026_claimed.png')
     assert claimer.DBOGRunner.read_claim_button(frame) is None
     assert claimer.DBOGRunner.read_streak(frame) == 1
-    detector = claimer.VisualDetector()
+    detector = vision.VisualDetector()
     assert detector.matches(frame, 'daily_rewards')[0]
     assert detector.matches(frame, 'global_reward_locked')[0]
 
@@ -56,7 +56,7 @@ def configured_runner(inspect_only):
     runner.wait_for_daily_or_world = mock.Mock(return_value=('daily', frame))
     runner.tap = mock.Mock()
     runner.click = mock.Mock()
-    runner.detector = claimer.VisualDetector()
+    runner.detector = vision.VisualDetector()
     runner.min_claim_day = 2
     runner.inspect_only = inspect_only
     runner.return_after_recorded_result = lambda result: result

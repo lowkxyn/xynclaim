@@ -19,6 +19,7 @@ from xynclaim import (
     pc_settings,
     roblox_window,
     server_access,
+    vision,
     window_size,
 )
 
@@ -870,7 +871,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
-            claimer, "ScreenCapture", return_value=mock.MagicMock()
+            vision, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
             report = runner.run()
 
@@ -908,7 +909,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
         ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
-            claimer, "ScreenCapture", return_value=mock.MagicMock()
+            vision, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
             report = runner.run()
 
