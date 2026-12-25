@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, game_screen, roblox_window, window_size
+from xynclaim import errors, game_screen, menus, roblox_window, window_size
 from test_core import bare_runner
 
 
@@ -27,7 +27,7 @@ def test_diagnostic_redacts_the_new_private_code_field_without_mutating_the_capt
     redacted = cv2.imread(str(path))
 
     assert redacted is not None
-    x, y = claimer.PRIVATE_CODE_FIELD
+    x, y = menus.PRIVATE_CODE_FIELD
     assert not redacted[y - 25:y + 25, x - 250:x + 250].any()
     assert not redacted[405:605, 1375:1665].any()
     assert not redacted[0:115, 0:650].any()
@@ -58,9 +58,9 @@ def test_owner_private_join_retries_join_once_without_generating_or_typing_a_cod
 
     assert runner.click_transition.call_args_list == [
         mock.call(*runner.slot_point(2), "server_menu", 0.8, "slot_select"),
-        mock.call(*claimer.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"),
+        mock.call(*menus.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"),
     ]
-    field, join = mock.call(*claimer.PRIVATE_CODE_FIELD), mock.call(*claimer.PRIVATE_JOIN_BUTTON)
+    field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
     assert runner.click.call_args_list == [field, join, field, join]
     runner.tap.assert_not_called()
     assert runner.wait_until_gone.call_args_list == [mock.call("private_panel", 15.0)] * 2
@@ -80,7 +80,7 @@ def test_slow_destination_list_after_the_last_slot_click_is_waited_for_without_c
 
     runner.wait_for.assert_called_once_with("server_menu", game_screen.TRANSITION_GRACE_SECONDS)
     assert runner.click_transition.call_args_list[1] == mock.call(
-        *claimer.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"
+        *menus.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"
     )
 
 
@@ -197,7 +197,7 @@ def test_load_game_retry_polls_unknown_frames_without_clicking(fake_clock):
     runner.wait_for = mock.Mock(side_effect=wait)
     runner.open_slot_select()
 
-    runner.click.assert_called_once_with(*claimer.PLAY_BUTTON)
+    runner.click.assert_called_once_with(*menus.PLAY_BUTTON)
 
 
 def test_settled_daily_screen_skips_unreadable_fade_in_frames(fake_clock):
@@ -242,12 +242,12 @@ def test_return_to_main_menu_closes_daily_before_opening_travel():
     runner.return_to_main_menu()
 
     assert calls.mock_calls == [
-        mock.call.click_until_gone(*claimer.DAILY_BACK_BUTTON, "daily_rewards", 5.0),
+        mock.call.click_until_gone(*menus.DAILY_BACK_BUTTON, "daily_rewards", 5.0),
         mock.call.tap("m"),
         mock.call.wait_for("game_menu", 5.0),
-        mock.call.click_transition(*claimer.MENU_TRAVEL_TAB, "travel_menu", 5.0, "game_menu"),
-        mock.call.click_until_gone(*claimer.TRAVEL_MAIN_MENU, "travel_menu", 8.0),
-        mock.call.wait_for_main_menu(claimer.MAIN_MENU_TIMEOUT),
+        mock.call.click_transition(*menus.MENU_TRAVEL_TAB, "travel_menu", 5.0, "game_menu"),
+        mock.call.click_until_gone(*menus.TRAVEL_MAIN_MENU, "travel_menu", 8.0),
+        mock.call.wait_for_main_menu(menus.MAIN_MENU_TIMEOUT),
     ]
 
 

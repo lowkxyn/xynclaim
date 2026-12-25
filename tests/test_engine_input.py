@@ -4,7 +4,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, errors, mouse_keyboard, roblox_window
+from xynclaim import claim_state, errors, menus, mouse_keyboard, roblox_window
 from test_core import bare_runner
 
 
@@ -86,7 +86,7 @@ def test_cleanup_click_remains_available_after_stop(run_environment, monkeypatch
     runner.require_focus = mock.Mock()
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
-    runner.click(*claimer.PRIVATE_CODE_FIELD, cleanup=True)
+    runner.click(*menus.PRIVATE_CODE_FIELD, cleanup=True)
 
     runner.input.click.assert_called_once()
     runner.input.click.call_args.args[2]()
@@ -221,5 +221,5 @@ def test_navigation_still_retries_a_recognized_source():
     runner.click = mock.Mock()
     runner.wait_until_gone = mock.Mock(side_effect=[TimeoutError("menu stayed visible"), None])
 
-    assert runner.click_until_gone(*claimer.TRAVEL_MAIN_MENU, "travel_menu", 1) is True
-    assert runner.click.call_args_list == [mock.call(*claimer.TRAVEL_MAIN_MENU, 1)] * 2
+    assert runner.click_until_gone(*menus.TRAVEL_MAIN_MENU, "travel_menu", 1) is True
+    assert runner.click.call_args_list == [mock.call(*menus.TRAVEL_MAIN_MENU, 1)] * 2

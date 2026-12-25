@@ -15,6 +15,7 @@ from xynclaim import (
     APP_NAME,
     claim_state,
     errors,
+    menus,
     mouse_keyboard,
     paths,
     pc_settings,
@@ -435,7 +436,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         ):
             runner.clear_visible_shared_code()
 
-        runner.click.assert_called_once_with(*claimer.PRIVATE_CODE_FIELD, cleanup=True)
+        runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD, cleanup=True)
         runner.input.replace_text.assert_called_once_with("", runner.require_focus)
         self.assertFalse(runner._shared_code_may_be_visible)
 
@@ -504,14 +505,14 @@ class JoinCodeRejectionTests(unittest.TestCase):
             runner.click_transition.call_args_list,
             [
                 mock.call(*runner.slot_point(3), "server_menu", 0.8, "slot_select"),
-                mock.call(*claimer.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"),
+                mock.call(*menus.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"),
             ],
         )
         runner.open_slot_select.assert_called_once_with()
         runner.wait_for.assert_not_called()
         self.assertEqual(
             runner.click.call_args_list,
-            [mock.call(*claimer.PRIVATE_CODE_FIELD), mock.call(*claimer.PRIVATE_JOIN_BUTTON)],
+            [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)],
         )
         runner.input.replace_text.assert_called_once_with("FriendCode", runner.normal_input_guard)
         runner.tap.assert_not_called()
@@ -577,7 +578,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         )
         runner.tap.assert_not_called()
         self.assertEqual(runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0)] * 2)
-        field, join = mock.call(*claimer.PRIVATE_CODE_FIELD), mock.call(*claimer.PRIVATE_JOIN_BUTTON)
+        field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
         self.assertEqual(runner.click.call_args_list, [field, join, field, join, field])
         self.assertFalse(runner._shared_code_may_be_visible)
 
@@ -942,7 +943,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.open_slot_select()
 
-        runner.click.assert_called_once_with(*claimer.PLAY_BUTTON)
+        runner.click.assert_called_once_with(*menus.PLAY_BUTTON)
         runner.wait_for.assert_called_once_with("slot_select", mock.ANY)
 
     def test_title_screen_gets_a_click_while_waiting_for_the_main_menu(self):
@@ -1025,9 +1026,9 @@ class SafeNavigationTests(unittest.TestCase):
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.detector.matches.side_effect = [(True, 0.9), (False, 0.0)]
 
-        runner.click_until_gone(*claimer.DAILY_BACK_BUTTON, "daily_rewards", 5.0)
+        runner.click_until_gone(*menus.DAILY_BACK_BUTTON, "daily_rewards", 5.0)
 
-        runner.click.assert_called_once_with(*claimer.DAILY_BACK_BUTTON, 1)
+        runner.click.assert_called_once_with(*menus.DAILY_BACK_BUTTON, 1)
 
     def test_pending_callback_runs_only_after_fresh_source_guard(self):
         events: list[str] = []

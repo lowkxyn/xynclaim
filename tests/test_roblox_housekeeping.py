@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, paths, pc_settings, roblox_window
+from xynclaim import errors, menus, paths, pc_settings, roblox_window
 from test_core import bare_runner
 
 def settings_with_level(level):
@@ -155,8 +155,8 @@ def test_already_open_off_main_menu_goes_there_through_travel(visible_state):
     runner.finish_launch(already_running=True)
 
     runner.prepare_menu.assert_called_once()
-    assert runner.click_transition.call_args.args[:2] == claimer.MENU_TRAVEL_TAB
-    assert runner.click_until_gone.call_args.args[:2] == claimer.TRAVEL_MAIN_MENU
+    assert runner.click_transition.call_args.args[:2] == menus.MENU_TRAVEL_TAB
+    assert runner.click_until_gone.call_args.args[:2] == menus.TRAVEL_MAIN_MENU
     runner.wait_for_main_menu.assert_called_once()
 
 
