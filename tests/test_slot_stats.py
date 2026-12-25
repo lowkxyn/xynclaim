@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from xynclaim import engine, stats
+from xynclaim import engine, stats, window_size
 from xynclaim.bridge import XynClaimAPI
 from xynclaim.settings import default_settings, save_settings
 
@@ -230,7 +230,7 @@ def test_csv_empty_slot_has_header_only(tmp_path, monkeypatch):
 @pytest.mark.parametrize("installed", [False, True])
 def test_roblox_setup_message(tmp_path, monkeypatch, installed):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setattr(engine, "list_displays", lambda: [])
+    monkeypatch.setattr(window_size, "list_displays", lambda: [])
     if installed:
         player = tmp_path / "Roblox" / "Versions" / "version-test" / "RobloxPlayerBeta.exe"
         player.parent.mkdir(parents=True)

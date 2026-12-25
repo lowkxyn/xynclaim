@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import errors, roblox_window
+from xynclaim import errors, roblox_window, window_size
 from test_core import bare_runner
 
 
-REAL_WINDOW_PREPARE = claimer.prepare_roblox_window
+REAL_WINDOW_PREPARE = window_size.prepare_roblox_window
 
 
 def test_diagnostic_redacts_the_new_private_code_field_without_mutating_the_capture(engine_files, monkeypatch):
@@ -272,7 +272,7 @@ def test_originally_windowed_client_exits_fullscreen_before_restoring_bounds(run
     windowed = roblox_window.RobloxGeometry(100, 108, 130, 1600, 900)
     current = [fullscreen]
     monitor = SimpleNamespace(rcMonitor=SimpleNamespace(left=0, top=0, right=1920, bottom=1080))
-    monkeypatch.setattr(claimer, "_monitor_info_for_window", mock.Mock(return_value=monitor))
+    monkeypatch.setattr(window_size, "monitor_info_for_window", mock.Mock(return_value=monitor))
     monkeypatch.setattr(roblox_window, "client_geometry", lambda _hwnd: current[0])
     controls = mock.Mock()
     controls.tap.side_effect = lambda *_args: current.__setitem__(0, windowed)
@@ -285,8 +285,8 @@ def test_originally_windowed_client_exits_fullscreen_before_restoring_bounds(run
         return True
 
     user32.GetWindowRect.side_effect = bounds
-    restore = claimer.WindowRestore(False, (100, 100, 1616, 938))
-    claimer.restore_roblox_window(restore, fullscreen, controls, runner.require_focus)
+    restore = window_size.WindowRestore(False, (100, 100, 1616, 938))
+    window_size.restore_roblox_window(restore, fullscreen, controls, runner.require_focus)
 
     controls.tap.assert_called_once_with("f11", runner.require_focus)
     user32.SetWindowPos.assert_called_once_with(100, None, 100, 100, 1616, 938, 0x0004 | 0x0010)
@@ -295,12 +295,12 @@ def test_originally_windowed_client_exits_fullscreen_before_restoring_bounds(run
 def test_already_restored_fullscreen_client_needs_no_toggle(run_environment, monkeypatch):
     runner = run_environment()
     monitor = SimpleNamespace(rcMonitor=SimpleNamespace(left=0, top=0, right=1920, bottom=1080))
-    monkeypatch.setattr(claimer, "_monitor_info_for_window", mock.Mock(return_value=monitor))
+    monkeypatch.setattr(window_size, "monitor_info_for_window", mock.Mock(return_value=monitor))
     monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
     controls = mock.Mock()
 
-    claimer.restore_roblox_window(
-        claimer.WindowRestore(True, (0, 0, 1920, 1080)), runner.geometry, controls, runner.require_focus,
+    window_size.restore_roblox_window(
+        window_size.WindowRestore(True, (0, 0, 1920, 1080)), runner.geometry, controls, runner.require_focus,
     )
 
     controls.tap.assert_not_called()
@@ -327,13 +327,13 @@ def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, 
         current[0] = roblox_window.RobloxGeometry(100, x + 8, y + 30, width - 16, height - 38)
         return True
 
-    monkeypatch.setattr(claimer, "_monitor_info_for_window", monitor_info)
+    monkeypatch.setattr(window_size, "monitor_info_for_window", monitor_info)
     monkeypatch.setattr(roblox_window, "client_geometry", lambda _hwnd: current[0])
     ctypes.windll.user32.SetWindowPos.side_effect = set_bounds
     controls.tap.side_effect = toggle
 
-    claimer.restore_roblox_window(
-        claimer.WindowRestore(True, (0, 0, 2560, 1440)), current[0], controls, runner.require_focus,
+    window_size.restore_roblox_window(
+        window_size.WindowRestore(True, (0, 0, 2560, 1440)), current[0], controls, runner.require_focus,
     )
 
     assert current[0] == roblox_window.RobloxGeometry(100, 0, 0, 2560, 1440)
@@ -342,10 +342,10 @@ def test_fullscreen_restore_moves_back_to_the_original_monitor(run_environment, 
 
 def test_cancelled_window_setup_uses_a_focus_only_rollback_guard(run_environment, monkeypatch):
     runner = run_environment()
-    restore = claimer.WindowRestore(False, (100, 100, 1616, 938))
-    monkeypatch.setattr(claimer, "_window_restore_snapshot", mock.Mock(return_value=restore))
+    restore = window_size.WindowRestore(False, (100, 100, 1616, 938))
+    monkeypatch.setattr(window_size, "_window_restore_snapshot", mock.Mock(return_value=restore))
     rollback = mock.Mock()
-    monkeypatch.setattr(claimer, "restore_roblox_window", rollback)
+    monkeypatch.setattr(window_size, "restore_roblox_window", rollback)
     normal_guard = mock.Mock(side_effect=errors.RunStopped())
     cleanup_guard = mock.Mock()
 
@@ -357,11 +357,11 @@ def test_cancelled_window_setup_uses_a_focus_only_rollback_guard(run_environment
 
 def test_ctrl_c_during_window_setup_still_rolls_back(run_environment, monkeypatch):
     runner = run_environment()
-    restore = claimer.WindowRestore(False, (100, 100, 1616, 938))
-    monkeypatch.setattr(claimer, "_window_restore_snapshot", mock.Mock(return_value=restore))
-    monkeypatch.setattr(claimer, "_prepare_roblox_window_unchecked", mock.Mock(side_effect=KeyboardInterrupt()))
+    restore = window_size.WindowRestore(False, (100, 100, 1616, 938))
+    monkeypatch.setattr(window_size, "_window_restore_snapshot", mock.Mock(return_value=restore))
+    monkeypatch.setattr(window_size, "_prepare_roblox_window_unchecked", mock.Mock(side_effect=KeyboardInterrupt()))
     rollback = mock.Mock()
-    monkeypatch.setattr(claimer, "restore_roblox_window", rollback)
+    monkeypatch.setattr(window_size, "restore_roblox_window", rollback)
     cleanup_guard = mock.Mock()
 
     with pytest.raises(KeyboardInterrupt):

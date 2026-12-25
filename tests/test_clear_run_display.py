@@ -3,12 +3,12 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from xynclaim import engine, roblox_window
+from xynclaim import roblox_window, window_size
 from xynclaim import bridge
 
 
 def display(device, left, top, width, height, primary):
-    return engine.DisplayInfo(device, left, top, width, height, left, top, width, height - 40, primary)
+    return window_size.DisplayInfo(device, left, top, width, height, left, top, width, height - 40, primary)
 
 
 PRIMARY = display("DISPLAY1", 0, 0, 2560, 1600, True)
@@ -43,7 +43,7 @@ class FakeUser32:
 
 def run_clear(monkeypatch, user32, displays, roblox=None, run_display="primary"):
     monkeypatch.setattr(bridge.ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
-    monkeypatch.setattr(engine, "list_displays", lambda: displays)
+    monkeypatch.setattr(window_size, "list_displays", lambda: displays)
     monkeypatch.setattr(roblox_window, "find_roblox_window", lambda: roblox)
     api = bridge.XynClaimAPI(Path(tempfile.mkdtemp()) / "settings.json")
     return api._clear_run_display(run_display)
@@ -71,7 +71,7 @@ def test_window_already_elsewhere_is_left_alone(monkeypatch):
 
 def test_current_display_follows_the_open_roblox_window(monkeypatch):
     user32 = FakeUser32((-1900, 190, -636, 1011))
-    monkeypatch.setattr(engine, "_display_for_window", lambda _hwnd: SECOND)
+    monkeypatch.setattr(window_size, "display_for_window", lambda _hwnd: SECOND)
     run_clear(monkeypatch, user32, [PRIMARY, SECOND], roblox=SimpleNamespace(hwnd=5), run_display="current")
     kind, x, _y, width, _height = user32.calls[-1]
     assert kind == "move" and PRIMARY.left <= x and x + width <= PRIMARY.width

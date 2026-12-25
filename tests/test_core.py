@@ -11,7 +11,7 @@ from unittest import mock
 import pydirectinput
 
 from xynclaim import engine as claimer
-from xynclaim import APP_NAME, errors, mouse_keyboard, paths, roblox_window, server_access
+from xynclaim import APP_NAME, errors, mouse_keyboard, paths, roblox_window, server_access, window_size
 
 
 def bare_runner(**attrs):
@@ -860,7 +860,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
             claimer, "release_display_awake"
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
-        ), mock.patch.object(claimer, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
+        ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             claimer, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
             report = runner.run()
@@ -898,7 +898,7 @@ class RunnerStateRoutingTests(unittest.TestCase):
             claimer, "release_display_awake"
         ), mock.patch.object(roblox_window, "wait_for_stable_geometry", return_value=geometry), mock.patch.object(
             roblox_window, "focus_roblox", return_value=True
-        ), mock.patch.object(claimer, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
+        ), mock.patch.object(window_size, "prepare_roblox_window", return_value=(geometry, None)), mock.patch.object(
             claimer, "ScreenCapture", return_value=mock.MagicMock()
         ), mock.patch.object(claimer, "save_report"), mock.patch.object(claimer, "save_partial_report"):
             report = runner.run()
@@ -1166,32 +1166,32 @@ class DisplayCleanupHelperTests(unittest.TestCase):
 
 class RunEnvironmentTests(unittest.TestCase):
     def test_secondary_display_selection_fails_closed_without_one(self):
-        primary = claimer.DisplayInfo("primary", 0, 0, 1920, 1080, 0, 0, 1920, 1040, True)
-        with mock.patch.object(claimer, "list_displays", return_value=[primary]), self.assertRaisesRegex(
+        primary = window_size.DisplayInfo("primary", 0, 0, 1920, 1080, 0, 0, 1920, 1040, True)
+        with mock.patch.object(window_size, "list_displays", return_value=[primary]), self.assertRaisesRegex(
             RuntimeError, "none is attached"
         ):
-            claimer.resolve_run_display(123, "secondary")
+            window_size.resolve_run_display(123, "secondary")
 
     def test_secondary_display_selection_uses_non_primary_display(self):
-        primary = claimer.DisplayInfo("primary", 0, 0, 2560, 1600, 0, 0, 2560, 1560, True)
-        secondary = claimer.DisplayInfo("second", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False)
-        with mock.patch.object(claimer, "list_displays", return_value=[primary, secondary]):
-            self.assertEqual(claimer.resolve_run_display(123, "secondary"), secondary)
+        primary = window_size.DisplayInfo("primary", 0, 0, 2560, 1600, 0, 0, 2560, 1560, True)
+        secondary = window_size.DisplayInfo("second", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False)
+        with mock.patch.object(window_size, "list_displays", return_value=[primary, secondary]):
+            self.assertEqual(window_size.resolve_run_display(123, "secondary"), secondary)
 
     def test_high_resolution_display_gets_a_centred_windowed_1080p_client(self):
-        display = claimer.DisplayInfo(
+        display = window_size.DisplayInfo(
             "primary", 0, 0, 2560, 1600, 0, 0, 2560, 1560, True
         )
         self.assertEqual(
-            claimer._windowed_target_bounds(display, 16, 39),
+            window_size._windowed_target_bounds(display, 16, 39),
             (312, 220, 1936, 1119),
         )
 
     def test_windowed_1080p_client_is_rejected_when_the_work_area_cannot_fit_it(self):
-        display = claimer.DisplayInfo(
+        display = window_size.DisplayInfo(
             "primary", 0, 0, 1920, 1080, 0, 0, 1920, 1040, True
         )
-        self.assertIsNone(claimer._windowed_target_bounds(display, 16, 39))
+        self.assertIsNone(window_size._windowed_target_bounds(display, 16, 39))
 
     def test_process_mute_touches_only_matching_audio_sessions(self):
         from pycaw.pycaw import AudioUtilities
@@ -1213,37 +1213,37 @@ class RunEnvironmentTests(unittest.TestCase):
 class WindowPreparationRollbackTests(unittest.TestCase):
     def test_partial_window_setup_failure_rolls_back_before_propagating(self):
         geometry = roblox_window.RobloxGeometry(123, 0, 0, 2560, 1600)
-        restore = claimer.WindowRestore(True, (0, 0, 2560, 1600))
+        restore = window_size.WindowRestore(True, (0, 0, 2560, 1600))
         controls = mock.Mock()
         focus_guard = mock.Mock()
         with mock.patch.object(
-            claimer, "_window_restore_snapshot", return_value=restore
+            window_size, "_window_restore_snapshot", return_value=restore
         ), mock.patch.object(
-            claimer,
+            window_size,
             "_prepare_roblox_window_unchecked",
             side_effect=RuntimeError("resize failed"),
-        ), mock.patch.object(claimer, "restore_roblox_window") as rollback:
+        ), mock.patch.object(window_size, "restore_roblox_window") as rollback:
             with self.assertRaisesRegex(RuntimeError, "resize failed"):
-                claimer.prepare_roblox_window(geometry, controls, focus_guard)
+                window_size.prepare_roblox_window(geometry, controls, focus_guard)
 
         rollback.assert_called_once_with(restore, geometry, controls, focus_guard)
 
     def test_partial_setup_reports_when_rollback_also_fails(self):
         geometry = roblox_window.RobloxGeometry(123, 0, 0, 2560, 1600)
-        restore = claimer.WindowRestore(True, (0, 0, 2560, 1600))
+        restore = window_size.WindowRestore(True, (0, 0, 2560, 1600))
         with mock.patch.object(
-            claimer, "_window_restore_snapshot", return_value=restore
+            window_size, "_window_restore_snapshot", return_value=restore
         ), mock.patch.object(
-            claimer,
+            window_size,
             "_prepare_roblox_window_unchecked",
             side_effect=RuntimeError("resize failed"),
         ), mock.patch.object(
-            claimer,
+            window_size,
             "restore_roblox_window",
             side_effect=RuntimeError("rollback failed"),
         ):
             with self.assertRaisesRegex(RuntimeError, "rollback also failed"):
-                claimer.prepare_roblox_window(geometry, mock.Mock(), mock.Mock())
+                window_size.prepare_roblox_window(geometry, mock.Mock(), mock.Mock())
 
 
 class FinalAuditRegressionTests(unittest.TestCase):
@@ -1265,7 +1265,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
     def test_exact_display_fullscreen_fallback_supports_negative_origin(self):
         geometry = roblox_window.RobloxGeometry(123, 0, 0, 1800, 1000)
-        target = claimer.DisplayInfo(
+        target = window_size.DisplayInfo(
             "secondary", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False
         )
         exact = roblox_window.RobloxGeometry(123, -1920, 183, 1920, 1080)
@@ -1280,11 +1280,11 @@ class FinalAuditRegressionTests(unittest.TestCase):
         user32.SetWindowPos.return_value = True
         controls = mock.MagicMock()
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
-            claimer, "_display_for_window", return_value=target
+            window_size, "display_for_window", return_value=target
         ), mock.patch.object(roblox_window, "client_geometry", return_value=exact), mock.patch.object(
             time, "sleep"
         ), mock.patch.object(time, "monotonic", return_value=0.0):
-            result = claimer._prepare_exact_fullscreen(
+            result = window_size._prepare_exact_fullscreen(
                 geometry, target, controls, mock.MagicMock()
             )
 
@@ -1296,11 +1296,11 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
     def test_window_prepare_uses_fullscreen_when_frame_cannot_fit_exact_display(self):
         geometry = roblox_window.RobloxGeometry(123, -1920, 183, 1800, 1000)
-        target = claimer.DisplayInfo(
+        target = window_size.DisplayInfo(
             "secondary", -1920, 183, 1920, 1080, -1920, 183, 1920, 1080, False
         )
         exact = roblox_window.RobloxGeometry(123, -1920, 183, 1920, 1080)
-        monitor = claimer._MONITORINFOEXW()
+        monitor = window_size._MONITORINFOEXW()
         monitor.rcMonitor.left = -1920
         monitor.rcMonitor.top = 183
         monitor.rcMonitor.right = 0
@@ -1314,11 +1314,11 @@ class FinalAuditRegressionTests(unittest.TestCase):
             True,
         )[-1]
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
-            claimer, "resolve_run_display", return_value=target
-        ), mock.patch.object(claimer, "_display_for_window", return_value=target), mock.patch.object(
-            claimer, "_monitor_info_for_window", return_value=monitor
-        ), mock.patch.object(claimer, "_prepare_exact_fullscreen", return_value=exact) as fallback:
-            result, restore = claimer._prepare_roblox_window_unchecked(
+            window_size, "resolve_run_display", return_value=target
+        ), mock.patch.object(window_size, "display_for_window", return_value=target), mock.patch.object(
+            window_size, "monitor_info_for_window", return_value=monitor
+        ), mock.patch.object(window_size, "_prepare_exact_fullscreen", return_value=exact) as fallback:
+            result, restore = window_size._prepare_roblox_window_unchecked(
                 geometry, mock.MagicMock(), mock.MagicMock(), "secondary"
             )
 
@@ -1328,10 +1328,10 @@ class FinalAuditRegressionTests(unittest.TestCase):
 
     def test_window_prepare_sizes_a_large_display_to_windowed_1080p(self):
         geometry = roblox_window.RobloxGeometry(123, 0, 0, 1800, 1000)
-        target = claimer.DisplayInfo(
+        target = window_size.DisplayInfo(
             "primary", 0, 0, 2560, 1600, 0, 0, 2560, 1560, True
         )
-        monitor = claimer._MONITORINFOEXW()
+        monitor = window_size._MONITORINFOEXW()
         monitor.rcMonitor.left = 0
         monitor.rcMonitor.top = 0
         monitor.rcMonitor.right = 2560
@@ -1349,13 +1349,13 @@ class FinalAuditRegressionTests(unittest.TestCase):
         user32.SetWindowPos.return_value = True
         updated = roblox_window.RobloxGeometry(123, 312, 220, 1920, 1080)
         with mock.patch.object(ctypes.windll, "user32", user32), mock.patch.object(
-            claimer, "resolve_run_display", return_value=target
-        ), mock.patch.object(claimer, "_display_for_window", return_value=target), mock.patch.object(
-            claimer, "_monitor_info_for_window", return_value=monitor
+            window_size, "resolve_run_display", return_value=target
+        ), mock.patch.object(window_size, "display_for_window", return_value=target), mock.patch.object(
+            window_size, "monitor_info_for_window", return_value=monitor
         ), mock.patch.object(roblox_window, "client_geometry", return_value=updated), mock.patch.object(
             time, "monotonic", return_value=0.0
         ):
-            result, restore = claimer._prepare_roblox_window_unchecked(
+            result, restore = window_size._prepare_roblox_window_unchecked(
                 geometry, mock.MagicMock(), mock.MagicMock(), "current"
             )
 

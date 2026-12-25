@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from xynclaim import APP_NAME, APP_VERSION, engine, paths, roblox_window, server_access
+from xynclaim import APP_NAME, APP_VERSION, engine, paths, roblox_window, server_access, window_size
 from xynclaim import schedule
 from xynclaim import stats, window_icon
 from xynclaim.settings import (
@@ -293,10 +293,10 @@ class XynClaimAPI:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if not hwnd or owner.value != os.getpid():
             return None
-        displays = engine.list_displays()
+        displays = window_size.list_displays()
         roblox = roblox_window.find_roblox_window()
         if run_display == "current" and roblox is not None:
-            target = engine._display_for_window(roblox.hwnd)
+            target = window_size.display_for_window(roblox.hwnd)
         elif run_display == "secondary":
             target = next((display for display in displays if not display.is_primary), displays[0])
         else:
@@ -327,7 +327,7 @@ class XynClaimAPI:
 
     @staticmethod
     def _monitor_options() -> list[dict[str, object]]:
-        displays = engine.list_displays()
+        displays = window_size.list_displays()
         options: list[dict[str, object]] = [
             {"value": "current", "label": "Current Roblox display"}
         ]
@@ -721,7 +721,7 @@ class XynClaimAPI:
     def setup_checks(self) -> list[dict[str, str]]:
         roblox = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "Versions"
         installed = any(roblox.glob("*/RobloxPlayerBeta.exe"))
-        displays = engine.list_displays()
+        displays = window_size.list_displays()
         fits = any(display.width >= 1920 and display.height >= 1080 for display in displays)
         try:
             from winrt.windows.media.ocr import OcrEngine
