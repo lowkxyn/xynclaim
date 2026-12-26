@@ -65,6 +65,29 @@ ANCHORS = {
 }
 
 
+CODE_FIELD_AREA = (512, 568, 440, 830)  # top, bottom, left, right
+
+
+def letters_in_code_field(screen: np.ndarray) -> int:
+    """How many letters stand in the join panel's code field. DBOG's own words there ("Invalid
+    Code.") are darker and don't count. The game's cursor does, so point it somewhere else first."""
+    top, bottom, left, right = CODE_FIELD_AREA
+    colours = cv2.cvtColor(np.ascontiguousarray(screen[top:bottom, left:right, :3]), cv2.COLOR_BGR2HSV)
+    bright_yellow = cv2.inRange(colours, (15, 90, 190), (40, 255, 255))
+    _, _, shapes, _ = cv2.connectedComponentsWithStats(bright_yellow, connectivity=8)
+    letters: list[tuple[int, int]] = []
+    for x, _, width, _, area in sorted(shapes[1:].tolist()):
+        if width <= 3 or area < 12:  # the text cursor, and specks
+            continue
+        if letters:
+            start, end = letters[-1]
+            if min(end, x + width) - x >= min(end - start, width) / 2:  # the dot of an i
+                letters[-1] = (start, max(end, x + width))
+                continue
+        letters.append((x, x + width))
+    return len(letters)
+
+
 class VisualDetector:
     def __init__(self) -> None:
         missing = [spec.reference for spec in ANCHORS.values() if not (paths.REFERENCE_DIR / spec.reference).exists()]

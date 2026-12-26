@@ -22,6 +22,7 @@ import sys
 import time
 import weakref
 from collections import deque
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -84,6 +85,7 @@ class Shot:
     pixels: weakref.ref  # weak, or every old picture would stay in memory
     anchors: tuple
     labels: list
+    letters: int = 0  # in the join panel's code field
 
 
 class FakeDetector:
@@ -334,6 +336,12 @@ class FakeGame:
         self.slot = picked  # the slot being previewed or played
         self.selected = None
         self.typed = ""
+        self.right_code = None  # any other code is refused, and the field emptied
+        self.clipboard = ""  # what the app put there, or None while something else is on it
+        self.lost_letters = set()  # typed letters that never arrive, counted from 1 over the whole run
+        self.letters_typed = 0
+        self.garbled_entries = 0  # how many times a code arrives with a wrong letter in it
+        self.field_delay = 0.0  # seconds before letters show up in the field
         self.ctrl_down = False
         self.all_selected = False  # Ctrl+A: the next letter replaces everything
         self.cursor = (0, 0)
@@ -582,7 +590,10 @@ class FakeGame:
             pixels[415:665, 760:1160] = (61, 59, 58, 255)
         if self.screen == "disconnected":
             pixels[609:645, 965:1140] = 255
-        self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels()))
+        letters = 0
+        if self.screen == "private_panel":
+            letters = len(self.typed) + self._cursor_in((440, 512, 390, 56))  # the cursor looks like one more
+        self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels(), letters))
         return pixels
 
     def _cursor_in(self, area):
@@ -628,9 +639,36 @@ class FakeGame:
         if self.foreground != ROBLOX:
             self.elsewhere.append(("key", character))
         elif self.screen == "private_panel":
-            self.typed = character if self.all_selected else self.typed + character
-            self.all_selected = False
+            self.letters_typed += 1
+            if self.letters_typed not in self.lost_letters:
+                self._field_gets(character)
         self.note("typed", character)
+
+    def _field_gets(self, text):
+        if self.garbled_entries and (len(text) > 1 or self.all_selected):
+            self.garbled_entries -= 1
+            text = "?" + text[1:]
+        before = "" if self.all_selected else None
+        self.all_selected = False
+
+        def arrive():
+            self.typed = (self.typed if before is None else before) + text
+
+        if self.field_delay:
+            self.after(self.field_delay, arrive)
+        else:
+            arrive()
+
+    @contextmanager
+    def lend_clipboard(self, text):
+        if self.clipboard is None:
+            yield False
+            return
+        self.clipboard = text
+        try:
+            yield True
+        finally:
+            self.clipboard = ""
 
     def key_up(self, key):
         if key == "ctrl":
@@ -659,6 +697,9 @@ class FakeGame:
             self.show("world", 0.3)
         elif key == "a" and self.ctrl_down:
             self.all_selected = True
+        elif key == "v" and self.ctrl_down and self.screen == "private_panel":
+            # A slow field reads the clipboard late, too.
+            self.after(self.field_delay, lambda: self._field_gets(self.clipboard) if self.clipboard else None)
         elif key == "backspace":
             self.typed = ""
         return True
@@ -711,6 +752,9 @@ class FakeGame:
                 self.in_code_field = False
                 return True
             self.codes.append(self.typed)
+            if self.right_code not in {None, self.typed}:
+                self.typed = ""
+                return True
             if slot.join_refusals:
                 slot.join_refusals -= 1
                 if slot.panel_blinks:
@@ -822,6 +866,8 @@ class FakeGame:
             "mute_process_audio": lambda pid: self.note("muted", pid) or [("session", False)],
             "restore_process_audio": lambda sessions: self.note("unmuted"),
             "VisualDetector": lambda: FakeDetector(self),
+            "letters_in_code_field": lambda screen: self.shot_of(screen).letters,
+            "lent_to": self.lend_clipboard,
         }
         self.swap(ocr, "ocr_lines", self.read_labels)
         self.swap(os, "fsync", lambda _file: None)  # waiting for the disk is most of a pretend run

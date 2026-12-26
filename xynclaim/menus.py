@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from typing import Callable
 
 import numpy as np
 
-from xynclaim import roblox_window
+from xynclaim import clipboard, roblox_window, vision
 from xynclaim.errors import JoinCodeRejected, SlotUnavailable, UnsafeGameState
 from xynclaim.game_screen import POLL_INTERVAL, TRANSITION_GRACE_SECONDS, GameScreen
 
@@ -17,6 +18,9 @@ DESTINATION_NORTH_EARTH = (940, 270)
 PRIVATE_CODE_FIELD = (633, 540)
 # Added by DBOG's 25 Oct 2026 (Paths 2) update, under Generate; Enter no longer joins.
 PRIVATE_JOIN_BUTTON = (633, 686)
+CODE_SHOWS_SECONDS = 3.0
+# The field is empty for a moment while a join closes the panel, too.
+CODE_REFUSED_SECONDS = 1.5
 MENU_TRAVEL_TAB = (34, 598)
 TRAVEL_MAIN_MENU = (146, 484)
 # The new title sequence (loading art, then "Press Any Button") can take ~2.5 min.
@@ -140,10 +144,40 @@ class Menus(GameScreen):
         )
         time.sleep(0.5)
 
-        while not self.fill_in_server_code():
-            self.wait_for("private_panel", 8.0)
+        if self.access_mode == "shared":
+            self.join_with_shared_code()
+        else:
+            # DBOG fills in the owner's own code. Generate is never clicked: it would replace that code.
+            while not self.click(*PRIVATE_CODE_FIELD):
+                self.wait_for("private_panel", 8.0)
+            self.press_join(self.wait_for_the_join)
+        self._shared_code_may_be_visible = False
+
+    def join_rejected(self) -> JoinCodeRejected:
+        """What to raise when DBOG doesn't let the run in. A friend's code is taken off the screen."""
+        screen = self.screenshot()
+        diagnostic = self.save_diagnostic(screen, "join_rejected")
+        if self.access_mode == "shared":
+            message = (
+                "The shared server code was rejected or the join wasn't accepted. "
+                "It may be invalid, manually regenerated, or tied to an owner who lost "
+                "private-network access."
+            )
+            try:
+                self.empty_code_field()
+            except Exception:
+                pass
+        else:
+            message = (
+                "DBOG didn't accept the auto-filled private server code. "
+                "Create or select a private network in-game, then try again."
+            )
+        return JoinCodeRejected(f"{message} Diagnostic: {diagnostic.name}")
+
+    def press_join(self, wait: Callable[[], bool]) -> bool:
+        """Press Join Server, twice if needed, and return what wait says about it."""
+        attempt = 0
         try:
-            attempt = 0
             while True:
                 time.sleep(0.4)
                 if not self.click(*PRIVATE_JOIN_BUTTON):
@@ -151,51 +185,87 @@ class Menus(GameScreen):
                     continue
                 attempt += 1
                 try:
-                    self.wait_until_gone("private_panel", 15.0)
-                    # A refused code can make the panel blink. A real join keeps it away.
-                    time.sleep(1.0)
-                    self.wait_until_gone("private_panel", 1.0)
-                    break
+                    return wait()
                 except TimeoutError:
                     if attempt == 2:
                         raise
                     # Only Join: a click in the code field can make the next one just leave the field.
                     self.log("Private server join needs a second Join Server click — retrying once")
-            self._shared_code_may_be_visible = False
         except TimeoutError as error:
+            raise self.join_rejected() from error
+
+    def wait_for_the_join(self) -> bool:
+        self.wait_until_gone("private_panel", 15.0)
+        # A refused code can make the panel blink. A real join keeps it away.
+        time.sleep(1.0)
+        self.wait_until_gone("private_panel", 1.0)
+        return True
+
+    def wait_for_the_answer_to_a_code(self) -> bool:
+        """Like wait_for_the_join, but False as soon as DBOG empties the code field: that's how it says no."""
+        deadline = self.clock() + 15.0
+        empty_since = None
+        while self.clock() < deadline:
             screen = self.screenshot()
-            diagnostic = self.save_diagnostic(screen, "join_rejected")
-            if self.access_mode == "shared":
-                message = (
-                    "The shared server code was rejected or the join wasn't accepted. "
-                    "It may be invalid, manually regenerated, tied to an owner who lost "
-                    "private-network access, or typed incorrectly."
-                )
+            if not self.detector.matches(screen, "private_panel")[0]:
+                time.sleep(1.0)
                 try:
-                    self.empty_code_field()
-                except Exception:
-                    pass
+                    self.wait_until_gone("private_panel", 1.0)
+                    return True
+                except TimeoutError:
+                    continue
+            if vision.letters_in_code_field(screen):
+                empty_since = None
+            elif empty_since is None:
+                empty_since = self.clock()
+            elif self.clock() - empty_since >= CODE_REFUSED_SECONDS:
+                return False
+            time.sleep(POLL_INTERVAL)
+        raise TimeoutError("private_panel never disappeared")
+
+    def join_with_shared_code(self) -> None:
+        """Put a friend's code in the field, see that all of it is there, and join. If pasting doesn't
+        do it, the code is typed instead."""
+        length = len(self.server_code)
+        shown = []
+        for paste in (True, False):
+            shown.append(self.enter_shared_code(paste))
+            # The same wrong number both ways means the counting is off (letters that touch, or a code
+            # too long for the field), so DBOG may judge it.
+            complete = shown[-1] == length or (len(shown) == 2 and shown[0] == shown[1] > 0)
+            if not complete:
+                self.log(f"The code field shows {shown[-1]} of {length} letters")
+            elif self.press_join(self.wait_for_the_answer_to_a_code):
+                return
             else:
-                message = (
-                    "DBOG didn't accept the auto-filled private server code. "
-                    "Create or select a private network in-game, then try again."
-                )
-            raise JoinCodeRejected(f"{message} Diagnostic: {diagnostic.name}") from error
+                self.log("DBOG didn't accept the shared code")
+        if not complete:
+            raise RuntimeError("DBOG's code field didn't take the whole shared code")
+        raise self.join_rejected()
 
-    def fill_in_server_code(self) -> bool:
-        """Click the code field and, for a friend's server, type their code. False means start over,
-        like click.
-
-        DBOG fills in the owner's own code. Generate is never clicked: it would replace that code.
-        """
-        if not self.click(*PRIVATE_CODE_FIELD):
-            return False
-        if self.access_mode != "shared":
-            return True
+    def enter_shared_code(self, paste: bool) -> int:
+        """Replace what's in the code field with the friend's code. Returns how many letters it shows."""
         self.log("Entering the shared server code (value hidden)")
-        # Set before typing, because it can be cut short with half the code on screen.
-        self._shared_code_may_be_visible = True
-        return self.type_over(self.server_code)
+        with clipboard.lent_to(self.server_code) if paste else nullcontext(False) as on_clipboard:
+            while True:
+                if self.click(*PRIVATE_CODE_FIELD):
+                    # Set before typing, because it can be cut short with half the code on screen.
+                    self._shared_code_may_be_visible = True
+                    if self.type_over(self.server_code, on_clipboard):
+                        break
+                self.wait_for("private_panel", 8.0)
+            # Until the letters are there, DBOG may not have read the clipboard yet.
+            return self.letters_that_arrive(len(self.server_code))
+
+    def letters_that_arrive(self, expected: int) -> int:
+        """Give a slow game time to show the whole code."""
+        self.point_at(*PRIVATE_JOIN_BUTTON)  # the cursor would cover a letter
+        deadline = self.clock() + CODE_SHOWS_SECONDS
+        while True:
+            time.sleep(POLL_INTERVAL)
+            shown = vision.letters_in_code_field(self.screenshot())
+            if shown == expected or self.clock() >= deadline:
+                return shown
 
     def empty_code_field(self) -> None:
         if self.click(*PRIVATE_CODE_FIELD) and self.type_over(""):

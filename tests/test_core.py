@@ -1,5 +1,7 @@
 ﻿import argparse
+import contextlib
 import ctypes
+import itertools
 import json
 import tempfile
 import threading
@@ -14,6 +16,7 @@ from xynclaim import engine as claimer
 from xynclaim import (
     APP_NAME,
     claim_state,
+    clipboard,
     command_line,
     daily_panel,
     errors,
@@ -403,6 +406,18 @@ class PersistenceTests(unittest.TestCase):
             self.assertFalse(list(root.glob("*.tmp")))
 
 
+def code_field_shows(test, runner, code):
+    """The code arrives whole, without the real clipboard, and waiting for an answer takes no time."""
+    runner.letters_that_arrive = mock.MagicMock(return_value=len(code))
+    runner.clock = mock.MagicMock(side_effect=itertools.count(step=5.0))
+    for patcher in (
+        mock.patch.object(clipboard, "lent_to", lambda _text: contextlib.nullcontext(False)),
+        mock.patch.object(vision, "letters_in_code_field", lambda _screen: len(code)),
+    ):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
 class JoinCodeRejectionTests(unittest.TestCase):
     """open_private_slot() is exercised via a bare_runner() instance so no
     real screen capture, click, or window focus ever happens."""
@@ -421,6 +436,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("no confirmation"))
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.save_diagnostic = mock.MagicMock(return_value=Path("diagnostic_join_rejected.png"))
+        code_field_shows(self, runner, runner.server_code)
         with mock.patch.object(time, "sleep"), self.assertRaises(
             errors.JoinCodeRejected
         ) as context:
@@ -535,6 +551,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock()
         runner.type_over = mock.MagicMock(return_value=True)
+        code_field_shows(self, runner, "FriendCode")
 
         with mock.patch.object(time, "sleep"):
             runner.open_private_slot(3)
@@ -552,10 +569,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
             runner.click.call_args_list,
             [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)],
         )
-        runner.type_over.assert_called_once_with("FriendCode")
+        runner.type_over.assert_called_once_with("FriendCode", False)
         runner.tap.assert_not_called()
         self.assertEqual(
-            runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0), mock.call("private_panel", 1.0)]
+            runner.wait_until_gone.call_args_list, [mock.call("private_panel", 1.0)]
         )
         runner.click_until_gone.assert_not_called()
         self.assertFalse(runner._shared_code_may_be_visible)
@@ -603,6 +620,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("not accepted"))
         runner.save_diagnostic = mock.MagicMock(return_value=Path("join.png"))
+        code_field_shows(self, runner, secret)
 
         with mock.patch.object(time, "sleep"), self.assertRaises(
             errors.JoinCodeRejected
@@ -611,9 +629,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         self.assertNotIn(secret, str(context.exception))
         self.assertNotIn(secret, "\n".join(logged))
-        self.assertEqual(runner.type_over.call_args_list, [mock.call(secret), mock.call("")])
+        self.assertEqual(runner.type_over.call_args_list, [mock.call(secret, False), mock.call("")])
         runner.tap.assert_not_called()
-        self.assertEqual(runner.wait_until_gone.call_args_list, [mock.call("private_panel", 15.0)] * 2)
         field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
         self.assertEqual(runner.click.call_args_list, [field, join, join, field])
         self.assertFalse(runner._shared_code_may_be_visible)

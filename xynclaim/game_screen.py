@@ -137,12 +137,12 @@ class GameScreen:
             return False
         return True
 
-    def type_over(self, text: str) -> bool:
+    def type_over(self, text: str, paste: bool = False) -> bool:
         """Replace what's in the text field that was just clicked. False means it wasn't, or only
         partly, like click."""
         try:
             self.press_guard()
-            self.input.replace_text(text, self.press_guard)
+            self.input.replace_text(text, self.press_guard, paste)
         except LookAgain:
             return False
         return True

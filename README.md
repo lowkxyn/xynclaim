@@ -44,7 +44,7 @@ Choose the number of character slots available on the account, from 1 to 12, the
 ## Server access
 
 - **My server** preserves the private-network code that DBOG fills in for the owner. XynClaim never clicks **Generate**, which would replace that code.
-- **Shared code** replaces the field with a friend’s code for the active run. The code is held in memory only and masked in the UI. XynClaim clears a visible code field during normal cleanup; if Windows focus or game state makes that impossible, the run reports an explicit cleanup error instead of claiming it succeeded.
+- **Shared code** replaces the field with a friend’s code for the active run. The code is never saved and is masked in the UI. It’s on the clipboard for a few seconds while it’s pasted, then the text you had copied is put back. XynClaim clears a visible code field during normal cleanup; if Windows focus or game state makes that impossible, the run reports an explicit cleanup error instead of claiming it succeeded.
 - **Public last resort** is off by default. When explicitly enabled, XynClaim attempts public-server entry only after private access was rejected. It never silently falls back to public.
 
 DBOG’s October 2025 private-network announcement says universal codes work across worlds and remain active until manually regenerated. In practice a shared code can still fail after the owner regenerates it, loses ownership, or when DBOG rejects the join. XynClaim clears a rejected shared code from the game field, saves a redacted diagnostic, stops the remaining private-route slots unless public fallback was explicitly enabled, and never rotates a friend’s code.

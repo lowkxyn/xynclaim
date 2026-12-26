@@ -28,8 +28,12 @@ small reference images in `assets/reference/` and read with the built-in Windows
    1. From the main menu, click **Play**, then the slot on the slot list. If the slot stays on the
       list (empty, locked or not bought), it's reported as unavailable and the run moves on.
    2. Open **Private Network** and join. "My server" keeps the code DBOG already filled in;
-      XynClaim never clicks **Generate**. "Shared code" types a friend's code, which is held in
-      memory only and masked in the UI and logs.
+      XynClaim never clicks **Generate**. "Shared code" enters a friend's code, which is never saved
+      and is masked in the UI and logs. It's pasted, so it sits on the clipboard for a few seconds:
+      it's kept out of clipboard history, and the text you had copied is put back. If the clipboard
+      holds something else (a picture, files), or pasting doesn't work, the code is typed instead.
+      XynClaim counts the letters in the field before it clicks Join, and tries again if some are
+      missing.
    3. If private access is rejected and you enabled **Public last resort**, it uses Quick Join.
       Otherwise the rejected shared code is cleared and, if a second try is refused too, later slots stop.
    4. Wait for the daily panel. If the world loads without one, the slot is recorded as "no daily".

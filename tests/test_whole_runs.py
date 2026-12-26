@@ -706,6 +706,7 @@ def test_roblox_that_will_not_come_back_ends_the_run(play):
 @pytest.mark.parametrize("letters", range(1, 8))
 def test_a_friends_code_that_was_cut_short_is_typed_again_in_full(play, letters):
     def pop_up_while_typing(game, _runner):
+        game.clipboard = None
         real = game.type_character
 
         def type_character(character):
