@@ -244,18 +244,28 @@ class Menus(GameScreen):
         raise self.join_rejected()
 
     def enter_shared_code(self, paste: bool) -> int:
-        """Replace what's in the code field with the friend's code. Returns how many letters it shows."""
+        """Replace what's in the code field with the friend's code. Returns how many letters of it the
+        field shows, 0 if they may be something else's."""
         self.log("Entering the shared server code (value hidden)")
-        with clipboard.lent_to(self.server_code) if paste else nullcontext(False) as on_clipboard:
+        with clipboard.lent_to(self.server_code) if paste else nullcontext(lambda: False) as on_clipboard:
+            pasting = on_clipboard()
             while True:
                 if self.click(*PRIVATE_CODE_FIELD):
                     # Set before typing, because it can be cut short with half the code on screen.
                     self._shared_code_may_be_visible = True
-                    if self.type_over(self.server_code, on_clipboard):
-                        break
+                    if self.type_over(""):
+                        # DBOG fills in the account's own code, and that has as many letters.
+                        if self.letters_that_arrive(0):
+                            return 0
+                        if self.type_over(self.server_code, pasting):
+                            break
                 self.wait_for("private_panel", 8.0)
             # Until the letters are there, DBOG may not have read the clipboard yet.
-            return self.letters_that_arrive(len(self.server_code))
+            shown = self.letters_that_arrive(len(self.server_code))
+            if pasting and not on_clipboard():
+                self.log("Something else was copied at that moment, so it may not be the code")
+                return 0
+            return shown
 
     def letters_that_arrive(self, expected: int) -> int:
         """Give a slow game time to show the whole code."""

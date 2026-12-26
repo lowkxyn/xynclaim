@@ -662,13 +662,18 @@ class FakeGame:
     @contextmanager
     def lend_clipboard(self, text):
         if self.clipboard is None:
-            yield False
+            yield lambda: False
             return
         self.clipboard = text
+        self.copied_meanwhile = False
         try:
-            yield True
+            yield lambda: not self.copied_meanwhile
         finally:
-            self.clipboard = ""
+            if not self.copied_meanwhile:
+                self.clipboard = ""
+
+    def player_copies(self, text):
+        self.clipboard, self.copied_meanwhile = text, True
 
     def key_up(self, key):
         if key == "ctrl":
@@ -701,7 +706,9 @@ class FakeGame:
             # A slow field reads the clipboard late, too.
             self.after(self.field_delay, lambda: self._field_gets(self.clipboard) if self.clipboard else None)
         elif key == "backspace":
-            self.typed = ""
+            left = "" if self.all_selected else self.typed[:-1]
+            self.all_selected = False
+            self.after(self.field_delay, lambda: setattr(self, "typed", left))
         return True
 
     def _click_disconnected(self, x, y):
@@ -858,7 +865,7 @@ class FakeGame:
             ),
             "datetime": GameDatetime,
             "pydirectinput": SimpleNamespace(
-                PAUSE=0, keyDown=self.key_down, keyUp=self.key_up, press=self.key_down
+                PAUSE=0, keyDown=lambda key: self.key_down(key), keyUp=self.key_up, press=lambda key: self.key_down(key)
             ),
             "mss": SimpleNamespace(mss=lambda: SimpleNamespace(grab=self.grab, close=lambda: None)),
             "subprocess": SimpleNamespace(run=self.run_command, CREATE_NO_WINDOW=subprocess.CREATE_NO_WINDOW),
@@ -867,7 +874,7 @@ class FakeGame:
             "restore_process_audio": lambda sessions: self.note("unmuted"),
             "VisualDetector": lambda: FakeDetector(self),
             "letters_in_code_field": lambda screen: self.shot_of(screen).letters,
-            "lent_to": self.lend_clipboard,
+            "lent_to": lambda text: self.lend_clipboard(text),
         }
         self.swap(ocr, "ocr_lines", self.read_labels)
         self.swap(os, "fsync", lambda _file: None)  # waiting for the disk is most of a pretend run

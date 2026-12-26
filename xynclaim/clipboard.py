@@ -5,7 +5,7 @@ import ctypes
 import time
 from contextlib import contextmanager
 from ctypes import wintypes
-from typing import Iterator
+from typing import Callable, Iterator
 
 CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, CF_LOCALE = 1, 7, 13, 16
 GMEM_MOVEABLE = 0x0002
@@ -85,9 +85,10 @@ class _Windows:
 
 
 @contextmanager
-def lent_to(text: str) -> Iterator[bool]:
-    """The clipboard holds text inside this block. False means it doesn't: it holds something that
-    couldn't be put back afterwards, such as a picture or files, or another program has it."""
+def lent_to(text: str) -> Iterator[Callable[[], bool]]:
+    """Put text on the clipboard for the length of this block. What it gives says whether the text is
+    still there. It never is when the clipboard holds something that couldn't be put back afterwards,
+    such as a picture or files, or when another program has it."""
     windows = _Windows()
     try:
         with windows.opened():
@@ -98,17 +99,20 @@ def lent_to(text: str) -> Iterator[bool]:
                 before, lent = windows.text() if CF_UNICODETEXT in formats else None, True
                 windows.replace(text)
     except OSError:
-        yield False
-        return
+        lent = None
     if not lent:
-        yield False
+        yield lambda: False
         return
     ours = windows.user32.GetClipboardSequenceNumber()
+
+    def still_there() -> bool:
+        return windows.user32.GetClipboardSequenceNumber() == ours
+
     try:
-        yield True
+        yield still_there
     finally:
         # If the player copied something meanwhile, that's newer than what was there.
-        if windows.user32.GetClipboardSequenceNumber() == ours:
+        if still_there():
             try:
                 with windows.opened():
                     windows.replace(before)

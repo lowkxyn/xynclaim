@@ -60,7 +60,7 @@ def test_a_paste_that_does_nothing_is_followed_by_typing(play):
     def no_paste(game):
         @contextlib.contextmanager
         def lend(_text):
-            yield True  # but the game finds nothing on it
+            yield lambda: True  # but the game finds nothing on it
 
         game.lend_clipboard = lend
 
@@ -68,6 +68,85 @@ def test_a_paste_that_does_nothing_is_followed_by_typing(play):
 
     both_claimed(game, report)
     assert game.codes == [CODE, CODE]
+
+
+def fill_in(game, code):
+    """DBOG puts the account's own code in the field when the panel opens."""
+    real = game._click_server_menu
+
+    def click(x, y):
+        worked = real(x, y)
+        game.typed = code
+        return worked
+
+    game._click_server_menu = click
+
+
+def test_the_accounts_own_code_never_passes_for_the_friends(play):
+    def own_code_and_a_dead_paste(game):
+        fill_in(game, "OWN4567")  # as many letters as the friend's
+        game.right_code = None  # DBOG would take either
+        real = game.lend_clipboard
+
+        @contextlib.contextmanager
+        def lend(text):
+            with real(text) as still_there:
+                game.clipboard = ""
+                yield still_there
+
+        game.lend_clipboard = lend
+
+    game, report = join(play, own_code_and_a_dead_paste)
+
+    both_claimed(game, report)
+    assert game.codes == [CODE, CODE]
+
+
+@pytest.mark.parametrize("key, copies", [("a", 1), ("v", 1), ("a", 2)])
+def test_something_copied_just_before_or_after_pasting_is_never_joined_with(play, key, copies):
+    copied = "Secret7"  # as many letters as the code
+
+    def copy_something(game):
+        game.right_code = None  # DBOG would take it
+        real, seen = game.key_down, []
+
+        def key_down(name):
+            worked = real(name)
+            if name == key and game.screen == "private_panel":
+                seen.append(name)
+                if len(seen) == copies:
+                    game.player_copies(copied)
+            return worked
+
+        game.key_down = key_down
+
+    game, report = join(play, copy_something)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+    assert set(game.codes) == {CODE}
+    assert "Something else was copied" in "\n".join(game.lines)
+    assert copied not in "\n".join(game.lines)
+
+
+def test_what_was_copied_meanwhile_stays_on_the_clipboard(play):
+    left = []
+
+    def copy_something(game):
+        real = game.lend_clipboard
+
+        @contextlib.contextmanager
+        def lend(text):
+            with real(text) as still_there:
+                game.player_copies("newer")
+                yield still_there
+            left.append(game.clipboard)
+
+        game.lend_clipboard = lend
+
+    game, report = join(play, copy_something)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+    assert set(left) == {"newer"} and set(game.codes) == {CODE}
 
 
 @pytest.mark.parametrize("pasting", [True, False])
@@ -97,17 +176,7 @@ def test_a_slow_code_field_gets_the_time_it_needs(play, pasting, delay):
 
 
 def test_the_old_code_in_the_field_is_replaced(play):
-    def filled_in(game):
-        real = game._click_server_menu
-
-        def click(x, y):
-            worked = real(x, y)
-            game.typed = "OLD123"
-            return worked
-
-        game._click_server_menu = click
-
-    game, report = join(play, filled_in)
+    game, report = join(play, lambda game: fill_in(game, "OLD123"))
 
     both_claimed(game, report)
     assert game.codes == [CODE, CODE]

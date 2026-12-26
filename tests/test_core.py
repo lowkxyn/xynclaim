@@ -408,10 +408,10 @@ class PersistenceTests(unittest.TestCase):
 
 def code_field_shows(test, runner, code):
     """The code arrives whole, without the real clipboard, and waiting for an answer takes no time."""
-    runner.letters_that_arrive = mock.MagicMock(return_value=len(code))
+    runner.letters_that_arrive = mock.MagicMock(side_effect=lambda expected: expected)
     runner.clock = mock.MagicMock(side_effect=itertools.count(step=5.0))
     for patcher in (
-        mock.patch.object(clipboard, "lent_to", lambda _text: contextlib.nullcontext(False)),
+        mock.patch.object(clipboard, "lent_to", lambda _text: contextlib.nullcontext(lambda: False)),
         mock.patch.object(vision, "letters_in_code_field", lambda _screen: len(code)),
     ):
         patcher.start()
@@ -569,7 +569,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
             runner.click.call_args_list,
             [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)],
         )
-        runner.type_over.assert_called_once_with("FriendCode", False)
+        self.assertEqual(runner.type_over.call_args_list, [mock.call(""), mock.call("FriendCode", False)])
         runner.tap.assert_not_called()
         self.assertEqual(
             runner.wait_until_gone.call_args_list, [mock.call("private_panel", 1.0)]
@@ -629,7 +629,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         self.assertNotIn(secret, str(context.exception))
         self.assertNotIn(secret, "\n".join(logged))
-        self.assertEqual(runner.type_over.call_args_list, [mock.call(secret, False), mock.call("")])
+        self.assertEqual(runner.type_over.call_args_list, [mock.call(""), mock.call(secret, False), mock.call("")])
         runner.tap.assert_not_called()
         field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
         self.assertEqual(runner.click.call_args_list, [field, join, join, field])

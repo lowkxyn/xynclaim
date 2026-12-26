@@ -32,8 +32,8 @@ small reference images in `assets/reference/` and read with the built-in Windows
       and is masked in the UI and logs. It's pasted, so it sits on the clipboard for a few seconds:
       it's kept out of clipboard history, and the text you had copied is put back. If the clipboard
       holds something else (a picture, files), or pasting doesn't work, the code is typed instead.
-      XynClaim counts the letters in the field before it clicks Join, and tries again if some are
-      missing.
+      XynClaim empties the field first and counts the letters before it clicks Join. If some are
+      missing, or you copied something at that very moment, it types the code instead.
    3. If private access is rejected and you enabled **Public last resort**, it uses Quick Join.
       Otherwise the rejected shared code is cleared and, if a second try is refused too, later slots stop.
    4. Wait for the daily panel. If the world loads without one, the slot is recorded as "no daily".
