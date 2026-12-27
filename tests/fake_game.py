@@ -22,7 +22,6 @@ import sys
 import time
 import weakref
 from collections import deque
-from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -85,7 +84,7 @@ class Shot:
     pixels: weakref.ref  # weak, or every old picture would stay in memory
     anchors: tuple
     labels: list
-    letters: int = 0  # in the join panel's code field
+    letters: tuple = ()  # where each letter in the join panel's code field starts and ends
 
 
 class FakeDetector:
@@ -223,15 +222,30 @@ class User32(WindowsCalls):
     def GetSystemMetrics(self, number):
         width = max(left + width for left, _top, width, _height in self.game.displays)
         height = max(top + height for _left, top, _width, height in self.game.displays)
-        return {76: 0, 77: 0, 78: width, 79: height}[number]
+        return {76: self._left(), 77: self._top(), 78: width - self._left(), 79: height - self._top()}[number]
+
+    def _left(self):
+        return min(left for left, _top, _width, _height in self.game.displays)
+
+    def _top(self):
+        return min(top for _left, top, _width, _height in self.game.displays)
 
     def SetCursorPos(self, x, y):
         self.game.cursor = (x, y)
         return 1
 
+    def GetCursorPos(self, point):
+        point._obj.x, point._obj.y = self.game.cursor
+        return 1
+
     def SendInput(self, count, events, _size):
         for event in events[:count]:
-            if event.type == 0 and event.mi.dwFlags == 0x0002:
+            if event.type == 0 and event.mi.dwFlags & 0x8001 == 0x8001:  # to a place on all screens together
+                self.game.cursor = (
+                    self._left() + round(event.mi.dx * (self.GetSystemMetrics(78) - 1) / 65535),
+                    self._top() + round(event.mi.dy * (self.GetSystemMetrics(79) - 1) / 65535),
+                )
+            elif event.type == 0 and event.mi.dwFlags == 0x0002:
                 self.game.mouse_down()
             elif event.type == 1 and not event.ki.dwFlags & 0x0002:
                 self.game.type_character(chr(event.ki.wScan))
@@ -337,11 +351,14 @@ class FakeGame:
         self.selected = None
         self.typed = ""
         self.right_code = None  # any other code is refused, and the field emptied
-        self.clipboard = ""  # what the app put there, or None while something else is on it
         self.lost_letters = set()  # typed letters that never arrive, counted from 1 over the whole run
         self.letters_typed = 0
         self.garbled_entries = 0  # how many times a code arrives with a wrong letter in it
         self.field_delay = 0.0  # seconds before letters show up in the field
+        self.field_holds = 99  # letters
+        self.touching_letters = set()  # these, counted from 1, touch the one before them
+        self.deaf_to_backspace = False
+        self.all_selected_once = False
         self.ctrl_down = False
         self.all_selected = False  # Ctrl+A: the next letter replaces everything
         self.cursor = (0, 0)
@@ -590,11 +607,26 @@ class FakeGame:
             pixels[415:665, 760:1160] = (61, 59, 58, 255)
         if self.screen == "disconnected":
             pixels[609:645, 965:1140] = 255
-        letters = 0
+        letters = ()
         if self.screen == "private_panel":
-            letters = len(self.typed) + self._cursor_in((440, 512, 390, 56))  # the cursor looks like one more
+            letters = self._letters_in_field()
         self.shots.append(Shot(weakref.ref(pixels), anchors, self.labels(), letters))
         return pixels
+
+    def _letters_in_field(self):
+        """In the middle of the field, like DBOG shows them, each with a width of its own."""
+        widths = [8 + ord(letter) % 7 for letter in self.typed]
+        x = 195 - (sum(widths) + 3 * len(widths)) // 2
+        letters = []
+        for number, width in enumerate(widths, 1):
+            if number in self.touching_letters and letters:
+                letters[-1] = (letters[-1][0], x + width)
+            else:
+                letters.append((x, x + width))
+            x += width + 3
+        if self._cursor_in((440, 512, 390, 56)):  # looks like one more
+            letters.append((370, 385))
+        return tuple(letters)
 
     def _cursor_in(self, area):
         left, top, width, height = self.client(ROBLOX)
@@ -644,36 +676,17 @@ class FakeGame:
                 self._field_gets(character)
         self.note("typed", character)
 
-    def _field_gets(self, text):
-        if self.garbled_entries and (len(text) > 1 or self.all_selected):
+    def _field_gets(self, letter):
+        if self.garbled_entries and self.all_selected_once:
             self.garbled_entries -= 1
-            text = "?" + text[1:]
-        before = "" if self.all_selected else None
-        self.all_selected = False
+            letter = "?"
+        self.all_selected_once = False
 
         def arrive():
-            self.typed = (self.typed if before is None else before) + text
+            if len(self.typed) < self.field_holds:
+                self.typed += letter
 
-        if self.field_delay:
-            self.after(self.field_delay, arrive)
-        else:
-            arrive()
-
-    @contextmanager
-    def lend_clipboard(self, text):
-        if self.clipboard is None:
-            yield lambda: False
-            return
-        self.clipboard = text
-        self.copied_meanwhile = False
-        try:
-            yield lambda: not self.copied_meanwhile
-        finally:
-            if not self.copied_meanwhile:
-                self.clipboard = ""
-
-    def player_copies(self, text):
-        self.clipboard, self.copied_meanwhile = text, True
+        self.after(self.field_delay, arrive) if self.field_delay else arrive()
 
     def key_up(self, key):
         if key == "ctrl":
@@ -702,12 +715,9 @@ class FakeGame:
             self.show("world", 0.3)
         elif key == "a" and self.ctrl_down:
             self.all_selected = True
-        elif key == "v" and self.ctrl_down and self.screen == "private_panel":
-            # A slow field reads the clipboard late, too.
-            self.after(self.field_delay, lambda: self._field_gets(self.clipboard) if self.clipboard else None)
-        elif key == "backspace":
+        elif key == "backspace" and not self.deaf_to_backspace:
             left = "" if self.all_selected else self.typed[:-1]
-            self.all_selected = False
+            self.all_selected, self.all_selected_once = False, True
             self.after(self.field_delay, lambda: setattr(self, "typed", left))
         return True
 
@@ -874,7 +884,6 @@ class FakeGame:
             "restore_process_audio": lambda sessions: self.note("unmuted"),
             "VisualDetector": lambda: FakeDetector(self),
             "letters_in_code_field": lambda screen: self.shot_of(screen).letters,
-            "lent_to": lambda text: self.lend_clipboard(text),
         }
         self.swap(ocr, "ocr_lines", self.read_labels)
         self.swap(os, "fsync", lambda _file: None)  # waiting for the disk is most of a pretend run

@@ -63,6 +63,54 @@ def test_the_daily_reset_ends_a_paused_run(play):
     assert ROBLOX in game.windows
 
 
+def night(second=0):
+    """A run that starts one minute before the daily reset, on the main menu."""
+    started = datetime(2026, 12, 25, 23, 59, second, tzinfo=timezone.utc)
+    return dict(running=True, screen="main_menu", load_seconds=2.0, started=started)
+
+
+@pytest.mark.parametrize("resumed", [55, 59.5, 59.9, 60.02, 60.1, 61, 90])
+def test_slots_picked_before_the_reset_are_not_claimed_after_a_pause_across_it(play, resumed):
+    game, report = play({1: Slot(streak=3), 2: Slot(streak=1)}, pause(12, resumed), game=night())
+
+    late = [when for when, kind, detail in game.trace if kind == "claimed" and when >= 60]
+    assert not late or resumed < 60  # it carried on before the reset, so that slot may end after it
+    if resumed > 60:
+        assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
+        assert "daily reset passed" in report.errors[0]
+
+
+def test_getting_ready_after_a_pause_can_take_past_the_reset(play):
+    def setup(game, runner):
+        pause(12, 50)(game, runner)
+        real = runner.open_game
+
+        def slow_open_game(*args, **options):
+            if game.now - 1000.0 > 20:
+                game.sleep(15)
+            return real(*args, **options)
+
+        runner.open_game = slow_open_game
+
+    game, report = play({1: Slot(streak=3), 2: Slot(streak=1)}, setup, game=night())
+
+    assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
+    assert "daily reset passed" in report.errors[0]
+
+
+def test_a_pause_asked_for_before_the_reset_that_starts_after_it_ends_the_run(play):
+    game, report = play({1: Slot(streak=3), 2: Slot(streak=1)}, pause(12, 300), game=night(45))
+
+    assert outcomes(report) == {1: "claimed_verified", 2: "not_attempted"}
+    assert "daily reset passed" in report.errors[0]
+
+
+def test_a_run_across_the_reset_without_a_pause_claims_everything(play):
+    game, report = play({1: Slot(streak=3), 2: Slot(streak=1)}, game=night(45))
+
+    assert game.claims == [(1, 4), (2, 2)] and report.errors == []
+
+
 @pytest.mark.parametrize("second", range(50, 200, 5))
 def test_leaving_roblox_after_pressing_pause_does_that_slot_again(play, second):
     def setup(game, runner):

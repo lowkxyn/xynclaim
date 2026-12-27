@@ -21,6 +21,7 @@ from xynclaim.errors import ClaimRefused, FocusLost, JoinCodeRejected, ResetPass
 from xynclaim.pausing import Pausing
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
 from xynclaim.roblox_window import RobloxGeometry
+from xynclaim.settings import next_daily_reset
 from xynclaim.slot_claimer import SlotClaimer
 from xynclaim.window_size import WindowRestore
 
@@ -132,6 +133,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.paused = False  # standing still, with the PC back to normal
         self.paused_since = 0.0
         self._covered_since: float | None = None  # when a window was first seen over the button to click
+        self._moving_since: float | None = None  # when the mouse was first moved off the button to click
         self.pause_problem = ""  # why Resume didn't work
         self.last_slot_failed = False
         self.try_again_presses: dict[int, int] = {}
@@ -147,8 +149,9 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.game_ready = self.last_slot_failed = False
         self.try_again_presses = {}
         roblox_window.ensure_default_desktop()
-        self._covered_since = None
+        self._covered_since = self._moving_since = None
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
+        self.resets_at = next_daily_reset()
         try:
             self.check_stopped()
             if roblox_window.pc_is_locked():
@@ -200,6 +203,7 @@ class DBOGRunner(Pausing, SlotClaimer):
             if self.pause_event.is_set() or not self.game_ready:
                 self.pause()
             self.position += 1
+            self.resets_at = next_daily_reset()  # not when it pauses: finishing a slot can take past the reset
             self.check_stopped()
             try:
                 can_carry_on = self.attempt_slot(self.queue[self.position])

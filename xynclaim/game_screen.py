@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from xynclaim import paths, reports, roblox_window, server_access
-from xynclaim.errors import FocusLost, LookAgain, RobloxClosed, RunStopped, UnsafeGameState
+from xynclaim.errors import FocusLost, LookAgain, PointerMoved, RobloxClosed, RunStopped, UnsafeGameState
 from xynclaim.reports import MAX_DIAGNOSTICS
 from xynclaim.roblox_box import roblox_box
 from xynclaim.roblox_window import ROBLOX_PROCESS
@@ -32,6 +32,7 @@ IN_APP_SECONDS = 10.0
 IN_APP_PAUSING_SECONDS = 1.5
 # How long another window may be in front before the run stops. Nothing is sent meanwhile.
 COVERED_SECONDS = 10.0  # how long a window may lie over a button before the run stops
+MOVING_SECONDS = 30.0  # how long the mouse may keep being moved off the buttons before it does
 AWAY_SECONDS = {
     "another app": 1.5,  # a pop-up can come and go by itself
     "windows": 10.0,  # the taskbar, Alt+Tab and Start are on the way to somewhere
@@ -85,8 +86,9 @@ class GameScreen:
             raise LookAgain
 
     def click(self, x: int, y: int, before_button_send: Callable[[], None] | None = None) -> bool:
-        """Click a point of the game. False means it wasn't clicked because another window came to the
-        front. Take a new picture before trying again: that's where a run waits for Roblox."""
+        """Click a point of the game. False means it wasn't clicked, because another window came to the
+        front or the mouse was moved. Take a new picture before trying again: that's where a run waits
+        for Roblox."""
 
         def click_guard() -> None:
             self.press_guard()
@@ -100,9 +102,12 @@ class GameScreen:
         try:
             click_guard()
             self.input.click(x, y, click_guard, before_button_send)
+        except PointerMoved:
+            self.wait_for_a_still_mouse()
+            return False
         except LookAgain:
             return False
-        self._covered_since = None
+        self._covered_since = self._moving_since = None
         return True
 
     def wait_for_a_clear_spot(self, program: str) -> None:
@@ -116,6 +121,15 @@ class GameScreen:
         if program.lower() == "msedgewebview2.exe":  # Roblox shows its web pages in one of these
             raise FocusLost("Roblox is showing a sign-in or web page over the game. Finish that and run again")
         raise FocusLost(f"{program or 'Another window'} is over a button in Roblox. Move or close it and run again")
+
+    def wait_for_a_still_mouse(self) -> None:
+        if self._moving_since is None:
+            self._moving_since = self.clock()
+            self.log("The mouse was moved, so nothing was clicked. Leave it alone for a moment")
+        elif self.clock() - self._moving_since >= MOVING_SECONDS:
+            self._moving_since = None
+            raise FocusLost("The mouse kept being moved, so nothing could be clicked. Leave it alone and run again")
+        time.sleep(0.25)
 
     def point_at(self, x: int, y: int) -> bool:
         """Put the cursor somewhere in the game without clicking. False means it didn't, like click."""
@@ -137,12 +151,18 @@ class GameScreen:
             return False
         return True
 
-    def type_over(self, text: str, paste: bool = False) -> bool:
-        """Replace what's in the text field that was just clicked. False means it wasn't, or only
-        partly, like click."""
+    def empty_field(self) -> bool:
+        """Take everything out of the text field that was just clicked. False means it wasn't, like click."""
         try:
-            self.press_guard()
-            self.input.replace_text(text, self.press_guard, paste)
+            self.input.empty_field(self.press_guard)
+        except LookAgain:
+            return False
+        return True
+
+    def type_letter(self, letter: str) -> bool:
+        """False means it wasn't typed, like click."""
+        try:
+            self.input.type_letter(letter, self.press_guard)
         except LookAgain:
             return False
         return True

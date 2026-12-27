@@ -60,12 +60,12 @@ def test_owner_private_join_retries_join_once_without_generating_or_typing_a_cod
         mock.call(*runner.slot_point(2), "server_menu", 0.8, "slot_select"),
         mock.call(*menus.DESTINATION_NORTH_EARTH, "private_panel", 8.0, "server_menu"),
     ]
-    field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
+    field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON, before_button_send=None)
     assert runner.click.call_args_list == [field, join, join]
     runner.tap.assert_not_called()
     assert runner.wait_until_gone.call_args_list == [mock.call("private_panel", 15.0)] * 2 + [mock.call("private_panel", 1.0)]
     assert fake_clock[0] == pytest.approx(0.5 + 0.4 + 0.4 + 1.0)
-    runner.input.replace_text.assert_not_called()
+    runner.input.type_letter.assert_not_called()
 
 
 def test_slow_destination_list_after_the_last_slot_click_is_waited_for_without_clicking():

@@ -35,6 +35,10 @@ class LookAgain(Exception):
     reports that it did nothing."""
 
 
+class PointerMoved(LookAgain):
+    """The cursor wasn't on the button any more right before the press."""
+
+
 class JoinCodeRejected(RuntimeError):
     """DBOG kept the private-network panel open after a join request."""
 

@@ -1,5 +1,4 @@
 ﻿import argparse
-import contextlib
 import ctypes
 import itertools
 import json
@@ -16,7 +15,6 @@ from xynclaim import engine as claimer
 from xynclaim import (
     APP_NAME,
     claim_state,
-    clipboard,
     command_line,
     daily_panel,
     errors,
@@ -180,7 +178,7 @@ class ValidationTests(unittest.TestCase):
     def test_daily_rewards_cover_all_14_days(self):
         self.assertEqual(sorted(claim_state.DAILY_REWARDS), list(range(1, 15)))
 
-    def test_replace_text_uses_layout_independent_unicode_input(self):
+    def test_a_code_is_typed_with_layout_independent_unicode_input(self):
         focus_guard = mock.Mock()
         controls = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
         controls._send_unicode_character = mock.Mock()
@@ -191,11 +189,13 @@ class ValidationTests(unittest.TestCase):
         ) as key_up, mock.patch.object(
             pydirectinput, "press", return_value=True
         ) as press, mock.patch.object(pydirectinput, "write") as write:
-            controls.replace_text("Az_1", focus_guard)
+            controls.empty_field(focus_guard)
+            for letter in "Az_1":
+                controls.type_letter(letter, focus_guard)
 
         self.assertEqual(key_down.call_args_list, [mock.call("ctrl")])
         self.assertEqual(key_up.call_args_list, [mock.call("ctrl")])
-        self.assertEqual(press.call_args_list, [mock.call("a")])
+        self.assertEqual(press.call_args_list, [mock.call("a"), mock.call("backspace")])
         self.assertEqual(
             controls._send_unicode_character.call_args_list,
             [mock.call("A"), mock.call("z"), mock.call("_"), mock.call("1")],
@@ -406,16 +406,22 @@ class PersistenceTests(unittest.TestCase):
             self.assertFalse(list(root.glob("*.tmp")))
 
 
-def code_field_shows(test, runner, code):
-    """The code arrives whole, without the real clipboard, and waiting for an answer takes no time."""
-    runner.letters_that_arrive = mock.MagicMock(side_effect=lambda expected: expected)
+def give_code_field(test, runner):
+    """A code field that shows every letter typed in it. Waiting for DBOG's answer takes no time."""
+    shown = []
+    runner.empty_field = mock.MagicMock(side_effect=lambda: shown.clear() or True)
+    runner.type_letter = mock.MagicMock(
+        side_effect=lambda _letter: shown.append((20 * len(shown), 20 * len(shown) + 12)) or True
+    )
+    runner.point_at = mock.MagicMock(return_value=True)
     runner.clock = mock.MagicMock(side_effect=itertools.count(step=5.0))
-    for patcher in (
-        mock.patch.object(clipboard, "lent_to", lambda _text: contextlib.nullcontext(lambda: False)),
-        mock.patch.object(vision, "letters_in_code_field", lambda _screen: len(code)),
-    ):
-        patcher.start()
-        test.addCleanup(patcher.stop)
+    patcher = mock.patch.object(vision, "letters_in_code_field", lambda _screen: list(shown))
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
+def typed(runner):
+    return "".join(call.args[0] for call in runner.type_letter.call_args_list)
 
 
 class JoinCodeRejectionTests(unittest.TestCase):
@@ -436,7 +442,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("no confirmation"))
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.save_diagnostic = mock.MagicMock(return_value=Path("diagnostic_join_rejected.png"))
-        code_field_shows(self, runner, runner.server_code)
+        give_code_field(self, runner)
         with mock.patch.object(time, "sleep"), self.assertRaises(
             errors.JoinCodeRejected
         ) as context:
@@ -464,11 +470,12 @@ class JoinCodeRejectionTests(unittest.TestCase):
                 runner.click = mock.MagicMock()
                 runner.roblox_in_front = mock.MagicMock(return_value=True)
                 runner.input = mock.MagicMock()
-                runner.input.replace_text.side_effect = failure
+                runner.input.type_letter.side_effect = failure
+                runner.point_at = mock.MagicMock(return_value=True)
                 runner.detector.matches.return_value = (True, 1.0)
-                with mock.patch.object(time, "sleep"), self.assertRaises(
-                    type(failure)
-                ):
+                with mock.patch.object(time, "sleep"), mock.patch.object(
+                    vision, "letters_in_code_field", return_value=[]
+                ), self.assertRaises(type(failure)):
                     runner.open_private_slot(1)
                 self.assertTrue(runner._shared_code_may_be_visible)
 
@@ -483,13 +490,13 @@ class JoinCodeRejectionTests(unittest.TestCase):
         )
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.click = mock.MagicMock(return_value=True)
-        runner.type_over = mock.MagicMock(return_value=True)
+        give_code_field(self, runner)
         runner.detector.matches.return_value = (True, 0.99)
 
         runner.clear_visible_shared_code()
 
         runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD)
-        runner.type_over.assert_called_once_with("")
+        runner.empty_field.assert_called_once_with()
         self.assertFalse(runner._shared_code_may_be_visible)
 
     def test_owner_mode_rejection_message_differs_from_shared_mode(self):
@@ -550,8 +557,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.click = mock.MagicMock()
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock()
-        runner.type_over = mock.MagicMock(return_value=True)
-        code_field_shows(self, runner, "FriendCode")
+        give_code_field(self, runner)
 
         with mock.patch.object(time, "sleep"):
             runner.open_private_slot(3)
@@ -567,9 +573,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_for.assert_not_called()
         self.assertEqual(
             runner.click.call_args_list,
-            [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)],
+            [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON, before_button_send=mock.ANY)],
         )
-        self.assertEqual(runner.type_over.call_args_list, [mock.call(""), mock.call("FriendCode", False)])
+        self.assertEqual(typed(runner), "FriendCode")
+        runner.empty_field.assert_called_once_with()
         runner.tap.assert_not_called()
         self.assertEqual(
             runner.wait_until_gone.call_args_list, [mock.call("private_panel", 1.0)]
@@ -616,11 +623,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.detector.matches.return_value = (True, 0.9)
         runner.click_transition = mock.MagicMock()
         runner.click = mock.MagicMock()
-        runner.type_over = mock.MagicMock(return_value=True)
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("not accepted"))
         runner.save_diagnostic = mock.MagicMock(return_value=Path("join.png"))
-        code_field_shows(self, runner, secret)
+        give_code_field(self, runner)
 
         with mock.patch.object(time, "sleep"), self.assertRaises(
             errors.JoinCodeRejected
@@ -629,9 +635,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         self.assertNotIn(secret, str(context.exception))
         self.assertNotIn(secret, "\n".join(logged))
-        self.assertEqual(runner.type_over.call_args_list, [mock.call(""), mock.call(secret, False), mock.call("")])
+        self.assertEqual(typed(runner), secret)
+        self.assertEqual(runner.empty_field.call_count, 2)
         runner.tap.assert_not_called()
-        field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON)
+        field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON, before_button_send=mock.ANY)
         self.assertEqual(runner.click.call_args_list, [field, join, join, field])
         self.assertFalse(runner._shared_code_may_be_visible)
 
@@ -1161,6 +1168,15 @@ class WindowLifecycleTests(unittest.TestCase):
             kernel32.CloseHandle.assert_called_once_with(55)
 
 
+def cursor_goes_where_it_is_sent(user32):
+    def cursor(point):
+        point._obj.x, point._obj.y = user32.SetCursorPos.call_args.args
+        return True
+
+    user32.SetCursorPos.return_value = True
+    user32.GetCursorPos.side_effect = cursor
+
+
 class DirectInputClickTests(unittest.TestCase):
     def test_click_uses_raw_virtual_desktop_sendinput(self):
         geometry = roblox_window.RobloxGeometry(hwnd=123, left=-1920, top=0, width=1920, height=1080)
@@ -1172,7 +1188,7 @@ class DirectInputClickTests(unittest.TestCase):
             78: 4480,
             79: 1600,
         }.get
-        direct_input.user32.SetCursorPos.return_value = True
+        cursor_goes_where_it_is_sent(direct_input.user32)
         direct_input.user32.SendInput.side_effect = lambda count, _events, _size: count
         focus_guard = mock.MagicMock()
 
@@ -1198,13 +1214,13 @@ class DirectInputClickTests(unittest.TestCase):
             78: 1920,
             79: 1080,
         }.get
-        direct_input.user32.SetCursorPos.return_value = True
-        direct_input.user32.SendInput.side_effect = [1, 1, 1, 1, 1]
+        cursor_goes_where_it_is_sent(direct_input.user32)
+        direct_input.user32.SendInput.side_effect = [1, 1, 1, 1, 1, 1]
 
         with mock.patch.object(roblox_window, "focus_roblox", return_value=True), mock.patch.object(
             roblox_window, "client_geometry", return_value=geometry
         ), mock.patch("time.sleep"), self.assertRaisesRegex(
-            RuntimeError, "accepted only 1/2"
+            RuntimeError, "accepted only 1/3"
         ):
             direct_input.click(960, 540, mock.MagicMock())
 

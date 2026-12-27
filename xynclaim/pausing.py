@@ -8,7 +8,6 @@ from xynclaim import roblox_window
 from xynclaim.errors import FocusLost, ResetPassed, RobloxBox, RobloxClosed, RunStopped
 from xynclaim.reports import SlotResult, what_went_wrong
 from xynclaim.roblox_session import RobloxSession
-from xynclaim.settings import next_daily_reset
 
 
 class Pausing(RobloxSession):
@@ -20,7 +19,6 @@ class Pausing(RobloxSession):
 
     def pause(self) -> None:
         """Stand still until Resume, then get the game ready for the next slot."""
-        self.resets_at = next_daily_reset()
         self.asked_about_account = False
         self.pause_problem = ""
         self.game_ready = False
@@ -29,6 +27,7 @@ class Pausing(RobloxSession):
             self.bring_back()
             self.wait_for_resume()
             self.get_ready_again()
+            self.check_reset()  # getting ready can take minutes
             if not self.pause_event.is_set():
                 break
         self.game_ready = True
@@ -54,13 +53,18 @@ class Pausing(RobloxSession):
         with self.clock_stopped():
             while self.pause_event.is_set():
                 self.check_stopped()
-                if datetime.now(timezone.utc) >= self.resets_at:
-                    raise ResetPassed(
-                        "The daily reset passed while the run was paused, so the run ended. "
-                        "Press START for today's rewards"
-                    )
+                self.check_reset()
                 time.sleep(0.2)
+            self.check_reset()
         self.paused = False
+
+    def check_reset(self) -> None:
+        """The slots that are left were picked for the day they were picked on."""
+        if datetime.now(timezone.utc) >= self.resets_at:
+            raise ResetPassed(
+                "The daily reset passed while the run was paused, so the run ended. "
+                "Press START for today's rewards"
+            )
 
     def get_ready_again(self) -> None:
         """Back to the game. If that doesn't work the run stays paused and says why."""

@@ -5,7 +5,7 @@ import pytest
 
 from xynclaim import engine as claimer
 from xynclaim import claim_state, daily_panel, errors, menus, mouse_keyboard, roblox_window
-from test_core import bare_runner
+from test_core import bare_runner, cursor_goes_where_it_is_sent
 
 
 @pytest.mark.parametrize("method, args", [("click", daily_panel.CLAIM_BUTTON), ("tap", ("m",))])
@@ -54,7 +54,7 @@ def direct_input(geometry):
     controls = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
     controls.geometry = geometry
     controls.user32 = mock.Mock()
-    controls.user32.SetCursorPos.return_value = True
+    cursor_goes_where_it_is_sent(controls.user32)
     controls.user32.GetSystemMetrics.side_effect = {76: 0, 77: 0, 78: 1920, 79: 1080}.__getitem__
     return controls
 
@@ -101,10 +101,10 @@ def test_partial_button_packet_releases_the_button_without_pressing_again(run_en
     def send(count, events, _size):
         packet = [events[index].mi.dwFlags for index in range(count)]
         flags.append(packet)
-        return 1 if count == 2 else count
+        return 1 if count == 3 else count
 
     controls.user32.SendInput.side_effect = send
-    with pytest.raises(RuntimeError, match="1/2"):
+    with pytest.raises(RuntimeError, match="1/3"):
         controls.click(*daily_panel.CLAIM_BUTTON, mock.Mock())
 
     assert flags[-1] == [controls.MOUSEEVENTF_LEFTUP]

@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import time
-from contextlib import nullcontext
 from typing import Callable
 
 import numpy as np
 
-from xynclaim import clipboard, roblox_window, vision
-from xynclaim.errors import JoinCodeRejected, SlotUnavailable, UnsafeGameState
+from xynclaim import roblox_window, vision
+from xynclaim.errors import JoinCodeRejected, LookAgain, SlotUnavailable, UnsafeGameState
 from xynclaim.game_screen import POLL_INTERVAL, TRANSITION_GRACE_SECONDS, GameScreen
 
 # Right end of Back: Roblox's chat window can cover the middle (its Friends tab).
@@ -18,13 +17,34 @@ DESTINATION_NORTH_EARTH = (940, 270)
 PRIVATE_CODE_FIELD = (633, 540)
 # Added by DBOG's 25 Oct 2026 (Paths 2) update, under Generate; Enter no longer joins.
 PRIVATE_JOIN_BUTTON = (633, 686)
-CODE_SHOWS_SECONDS = 3.0
+Letters = list[tuple[int, int]]  # where each letter in the code field starts and ends
+LETTER_SHOWS_SECONDS = 3.0
 # The field is empty for a moment while a join closes the panel, too.
 CODE_REFUSED_SECONDS = 1.5
 MENU_TRAVEL_TAB = (34, 598)
 TRAVEL_MAIN_MENU = (146, 484)
 # The new title sequence (loading art, then "Press Any Button") can take ~2.5 min.
 MAIN_MENU_TIMEOUT = 180.0
+
+
+def text_width(letters: Letters) -> int:
+    return letters[-1][1] - letters[0][0] if letters else 0
+
+
+def one_letter_longer(before: Letters, now: Letters) -> bool:
+    """Whether a letter came in after what was there. Two letters may touch now and not before, or the
+    other way round, so only the starts both have are compared."""
+    if not before or not now:
+        return bool(now)
+    width = text_width(before)
+    were = [start - before[0][0] for start, _end in before]
+    are = [start - now[0][0] for start, _end in now if start - now[0][0] < width]
+    fewer, more = sorted((were, are), key=len)
+    return text_width(now) >= width + 3 and all(min(abs(x - y) for y in more) <= 3 for x in fewer)
+
+
+class CodeNotShown(Exception):
+    """The code field doesn't show the whole shared code, and nothing else."""
 
 
 class Menus(GameScreen):
@@ -174,13 +194,13 @@ class Menus(GameScreen):
             )
         return JoinCodeRejected(f"{message} Diagnostic: {diagnostic.name}")
 
-    def press_join(self, wait: Callable[[], bool]) -> bool:
+    def press_join(self, wait: Callable[[], bool], look_first: Callable[[], None] | None = None) -> bool:
         """Press Join Server, twice if needed, and return what wait says about it."""
         attempt = 0
         try:
             while True:
                 time.sleep(0.4)
-                if not self.click(*PRIVATE_JOIN_BUTTON):
+                if not self.click(*PRIVATE_JOIN_BUTTON, before_button_send=look_first):
                     self.wait_for("private_panel", 8.0)
                     continue
                 attempt += 1
@@ -224,61 +244,76 @@ class Menus(GameScreen):
         raise TimeoutError("private_panel never disappeared")
 
     def join_with_shared_code(self) -> None:
-        """Put a friend's code in the field, see that all of it is there, and join. If pasting doesn't
-        do it, the code is typed instead."""
-        length = len(self.server_code)
-        shown = []
-        for paste in (True, False):
-            shown.append(self.enter_shared_code(paste))
-            # The same wrong number both ways means the counting is off (letters that touch, or a code
-            # too long for the field), so DBOG may judge it.
-            complete = shown[-1] == length or (len(shown) == 2 and shown[0] == shown[1] > 0)
-            if not complete:
-                self.log(f"The code field shows {shown[-1]} of {length} letters")
-            elif self.press_join(self.wait_for_the_answer_to_a_code):
-                return
-            else:
+        """Type a friend's code, see that all of it is there, and join. Both get a second try."""
+        for _ in range(2):
+            not_shown = None
+            try:
+                typed = self.enter_shared_code()
+                if self.press_join(self.wait_for_the_answer_to_a_code, lambda: self.check_code_field(typed)):
+                    return
                 self.log("DBOG didn't accept the shared code")
-        if not complete:
-            raise RuntimeError("DBOG's code field didn't take the whole shared code")
+            except CodeNotShown as error:
+                not_shown = error
+                self.log("The code field didn't show the whole shared code")
+        if not_shown:
+            raise RuntimeError("DBOG's code field didn't take the whole shared code") from not_shown
         raise self.join_rejected()
 
-    def enter_shared_code(self, paste: bool) -> int:
-        """Replace what's in the code field with the friend's code. Returns how many letters of it the
-        field shows, 0 if they may be something else's."""
+    def enter_shared_code(self) -> Letters:
+        """Replace what's in the code field with the friend's code, and return what the field shows then."""
         self.log("Entering the shared server code (value hidden)")
-        with clipboard.lent_to(self.server_code) if paste else nullcontext(lambda: False) as on_clipboard:
-            pasting = on_clipboard()
-            while True:
-                if self.click(*PRIVATE_CODE_FIELD):
-                    # Set before typing, because it can be cut short with half the code on screen.
-                    self._shared_code_may_be_visible = True
-                    if self.type_over(""):
-                        # DBOG fills in the account's own code, and that has as many letters.
-                        if self.letters_that_arrive(0):
-                            return 0
-                        if self.type_over(self.server_code, pasting):
-                            break
-                self.wait_for("private_panel", 8.0)
-            # Until the letters are there, DBOG may not have read the clipboard yet.
-            shown = self.letters_that_arrive(len(self.server_code))
-            if pasting and not on_clipboard():
-                self.log("Something else was copied at that moment, so it may not be the code")
-                return 0
-            return shown
-
-    def letters_that_arrive(self, expected: int) -> int:
-        """Give a slow game time to show the whole code."""
-        self.point_at(*PRIVATE_JOIN_BUTTON)  # the cursor would cover a letter
-        deadline = self.clock() + CODE_SHOWS_SECONDS
         while True:
+            try:
+                return self.type_shared_code()
+            except LookAgain:
+                self.wait_for("private_panel", 8.0)
+
+    def type_shared_code(self) -> Letters:
+        """Type the code letter by letter, each one only after the last one shows. The clipboard would be
+        quicker, but any program can read it or change it."""
+        if not self.click(*PRIVATE_CODE_FIELD):
+            raise LookAgain
+        self._shared_code_may_be_visible = True
+        if not self.empty_field():
+            raise LookAgain
+        # DBOG fills in the account's own code, and that has as many letters.
+        letters = self.code_field_once(lambda shown: not shown)
+        if letters:
+            raise CodeNotShown
+        for letter in self.server_code:
+            if not self.type_letter(letter):
+                raise LookAgain
+            before = letters
+            letters = self.code_field_once(lambda shown: one_letter_longer(before, shown))
+            if not one_letter_longer(before, letters):
+                raise CodeNotShown
+        # Fewer is fine, some letters touch. More means something else got in.
+        if len(letters) > len(self.server_code):
+            raise CodeNotShown
+        return letters
+
+    def code_field_once(self, right: Callable[[Letters], bool]) -> Letters:
+        """What the code field shows, once it's right or a slow game has had its time."""
+        deadline = self.clock() + LETTER_SHOWS_SECONDS
+        while True:
+            if not self.point_at(*PRIVATE_JOIN_BUTTON):  # over the field, the cursor looks like a letter
+                raise LookAgain
             time.sleep(POLL_INTERVAL)
             shown = vision.letters_in_code_field(self.screenshot())
-            if shown == expected or self.clock() >= deadline:
+            if right(shown) or self.clock() >= deadline:
                 return shown
 
+    def check_code_field(self, typed: Letters) -> None:
+        """Right before joining: the field still has to show what was typed."""
+        shown = vision.letters_in_code_field(self.capture.grab())  # screenshot may wait for minutes
+        self.press_guard()
+        if len(shown) != len(typed) or any(
+            abs(now - then) > 3 for letter, was in zip(shown, typed) for now, then in zip(letter, was)
+        ):
+            raise CodeNotShown
+
     def empty_code_field(self) -> None:
-        if self.click(*PRIVATE_CODE_FIELD) and self.type_over(""):
+        if self.click(*PRIVATE_CODE_FIELD) and self.empty_field() and not self.code_field_once(lambda shown: not shown):
             self._shared_code_may_be_visible = False
 
     def clear_visible_shared_code(self) -> None:
@@ -294,7 +329,7 @@ class Menus(GameScreen):
             if not self._shared_code_may_be_visible:
                 self.log("Cleared the shared-code field during cleanup")
                 return
-        raise RuntimeError("another window kept coming to the front")
+        raise RuntimeError("the code may still be on DBOG's join panel. Leave that panel to clear it")
 
     def open_public_fallback(self, slot: int) -> None:
         self.log(

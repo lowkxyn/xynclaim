@@ -68,9 +68,10 @@ ANCHORS = {
 CODE_FIELD_AREA = (512, 568, 440, 830)  # top, bottom, left, right
 
 
-def letters_in_code_field(screen: np.ndarray) -> int:
-    """How many letters stand in the join panel's code field. DBOG's own words there ("Invalid
-    Code.") are darker and don't count. The game's cursor does, so point it somewhere else first."""
+def letters_in_code_field(screen: np.ndarray) -> list[tuple[int, int]]:
+    """Where each letter in the join panel's code field starts and ends, in pixels from its left edge.
+    Letters that touch are one. DBOG's own words there ("Invalid Code.") are darker and don't count.
+    The game's cursor does, so point it somewhere else first."""
     top, bottom, left, right = CODE_FIELD_AREA
     colours = cv2.cvtColor(np.ascontiguousarray(screen[top:bottom, left:right, :3]), cv2.COLOR_BGR2HSV)
     bright_yellow = cv2.inRange(colours, (15, 90, 190), (40, 255, 255))
@@ -81,11 +82,12 @@ def letters_in_code_field(screen: np.ndarray) -> int:
             continue
         if letters:
             start, end = letters[-1]
-            if min(end, x + width) - x >= min(end - start, width) / 2:  # the dot of an i
+            dot_of_an_i = min(end, x + width) - x >= min(end - start, width) / 2
+            if dot_of_an_i or x - end == 1:  # the two parts of a K; letters are further apart
                 letters[-1] = (start, max(end, x + width))
                 continue
         letters.append((x, x + width))
-    return len(letters)
+    return letters
 
 
 class VisualDetector:

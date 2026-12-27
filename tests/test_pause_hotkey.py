@@ -131,6 +131,8 @@ def click_input(make_guard):
     direct = mouse_keyboard.DirectInput.__new__(mouse_keyboard.DirectInput)
     direct.geometry = roblox_window.RobloxGeometry(hwnd=ROBLOX, left=0, top=0, width=1920, height=1080)
     direct._aim = mock.MagicMock()
+    direct._check_pointer = mock.MagicMock()
+    direct._mouse_event = lambda *_args: direct._plain_mouse_event(0)
     direct._send_mouse_events = mock.MagicMock()
     with mock.patch.object(ctypes, "windll"), mock.patch.object(
         roblox_window, "focus_roblox", return_value=True

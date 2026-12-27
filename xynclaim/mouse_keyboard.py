@@ -9,13 +9,12 @@ from typing import Callable
 import pydirectinput
 
 from xynclaim import roblox_window
-from xynclaim.errors import FocusLost
+from xynclaim.errors import FocusLost, PointerMoved
 from xynclaim.roblox_window import SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
-# DBOG looks at the keyboard once per frame. Keys that come sooner after a click, or closer
-# together, can get lost.
+# DBOG looks at the keyboard once per frame, and a key that comes sooner after a click can get lost.
 KEYBOARD_REACHES_FIELD_SECONDS = 0.2
-BETWEEN_LETTERS_SECONDS = 0.1
+POINTER_TOLERANCE = 2  # pixels Windows may round the cursor's place by
 
 
 class DirectInput:
@@ -152,12 +151,18 @@ class DirectInput:
             raise RuntimeError("Roblox client geometry changed before input")
         self._aim(x, y)
         focus_guard()
+        if roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:
+            raise RuntimeError("Roblox client geometry changed before input")
+        # A paid button is on the same panel as Claim, so where the cursor was sent isn't enough.
+        self._check_pointer(x, y)
         if before_button_send is not None:
             before_button_send()
         try:
-            # Only the button, no position: monitors left of the main one need it that way.
+            # Windows lets no other input in between these, so the press can't land where the mouse was
+            # moved to since. The button itself has no position: monitors left of the main one need that.
             self._send_mouse_events(
-                (self.Input * 2)(
+                (self.Input * 3)(
+                    self._mouse_event(x, y, self.MOUSEEVENTF_MOVE | self.MOUSEEVENTF_ABSOLUTE),
                     self._plain_mouse_event(self.MOUSEEVENTF_LEFTDOWN),
                     self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP),
                 )
@@ -171,6 +176,14 @@ class DirectInput:
             except Exception:
                 pass
             raise
+
+    def _check_pointer(self, x: int, y: int) -> None:
+        wanted_x, wanted_y = self._absolute_point(x, y)
+        pointer = wintypes.POINT()
+        if not self.user32.GetCursorPos(ctypes.byref(pointer)):
+            raise RuntimeError("Windows couldn't say where the cursor is")
+        if max(abs(pointer.x - wanted_x), abs(pointer.y - wanted_y)) > POINTER_TOLERANCE:
+            raise PointerMoved
 
     def point_at(self, x: int, y: int) -> None:
         self._aim(x, y)
@@ -215,9 +228,9 @@ class DirectInput:
             if modifier:
                 pydirectinput.keyUp(modifier)
 
-    def replace_text(self, value: str, focus_guard: Callable[[], None], paste: bool = False) -> None:
-        """Select everything in the field and put value there: from the clipboard, which has to hold
-        it already (paste), or letter by letter."""
+    @staticmethod
+    def empty_field(focus_guard: Callable[[], None]) -> None:
+        """Take everything out of the text field that was just clicked."""
         time.sleep(KEYBOARD_REACHES_FIELD_SECONDS)
         focus_guard()
         pydirectinput.keyDown("ctrl")
@@ -226,14 +239,9 @@ class DirectInput:
             pydirectinput.press("a")
         finally:
             pydirectinput.keyUp("ctrl")
-        if not value:
-            focus_guard()
-            pydirectinput.press("backspace")
-            return
-        if paste:
-            self.tap("v", focus_guard, modifier="ctrl")
-            return
-        for character in value:
-            focus_guard()
-            self._send_unicode_character(character)
-            time.sleep(BETWEEN_LETTERS_SECONDS)
+        focus_guard()
+        pydirectinput.press("backspace")
+
+    def type_letter(self, letter: str, focus_guard: Callable[[], None]) -> None:
+        focus_guard()
+        self._send_unicode_character(letter)
