@@ -39,6 +39,10 @@ class PointerMoved(LookAgain):
     """The cursor wasn't on the button any more right before the press."""
 
 
+class PressNotSent(RuntimeError):
+    """Windows didn't take the mouse button part of a click, so nothing was pressed."""
+
+
 class JoinCodeRejected(RuntimeError):
     """DBOG kept the private-network panel open after a join request."""
 

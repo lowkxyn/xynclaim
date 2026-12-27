@@ -101,18 +101,21 @@ def test_partial_button_packet_releases_the_button_without_pressing_again(run_en
     def send(count, events, _size):
         packet = [events[index].mi.dwFlags for index in range(count)]
         flags.append(packet)
-        return 1 if count == 3 else count
+        return 2 if count == 3 else count
 
     controls.user32.SendInput.side_effect = send
-    with pytest.raises(RuntimeError, match="1/3"):
+    with pytest.raises(RuntimeError, match="2/3"):
         controls.click(*daily_panel.CLAIM_BUTTON, mock.Mock())
 
     assert flags[-1] == [controls.MOUSEEVENTF_LEFTUP]
     assert sum(bool(flag & controls.MOUSEEVENTF_LEFTDOWN) for packet in flags for flag in packet) == 1
 
 
-@pytest.mark.parametrize("failed_packet", [1, 5])
-def test_real_input_boundary_controls_pending_intent_recovery(run_environment, monkeypatch, fake_clock, failed_packet):
+@pytest.mark.parametrize("failed_packet, taken, pending", [(1, 0, False), (5, 0, False), (5, 1, False), (5, 2, True)])
+def test_real_input_boundary_controls_pending_intent_recovery(
+    run_environment, monkeypatch, fake_clock, failed_packet, taken, pending
+):
+    """The fifth packet is the press itself: the way there, down, up."""
     claim_state.update_claim_state(1, 4)
     runner = run_environment()
     runner.process_slot = claimer.DBOGRunner.process_slot.__get__(runner)
@@ -131,7 +134,7 @@ def test_real_input_boundary_controls_pending_intent_recovery(run_environment, m
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
     def send(count, _events, _size):
-        return count - 1 if controls.user32.SendInput.call_count == failed_packet else count
+        return taken if controls.user32.SendInput.call_count == failed_packet else count
 
     controls.user32.SendInput.side_effect = send
     with pytest.raises(RuntimeError, match="Windows accepted only"):
@@ -139,7 +142,7 @@ def test_real_input_boundary_controls_pending_intent_recovery(run_environment, m
 
     saved = claim_state.load_claim_state()["1"]
     assert saved["claimed_day"] == 4
-    assert ("pending_claim" in saved) is (failed_packet == 5)
+    assert ("pending_claim" in saved) is pending
 
 
 @pytest.mark.parametrize("retry_day", [None, 6])
@@ -216,6 +219,30 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
         mock.call(*daily_panel.CLAIM_BUTTON),
     ]
     runner.read_claim_button.assert_called_once_with("daily")
+    assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
+
+
+def test_the_second_claim_click_needs_the_panel_too(engine_files, fake_clock):
+    """The day can still be read for a moment on a panel that's closing."""
+    runner = bare_runner()
+    runner.mark_pending_claim = claim_state.mark_pending_claim
+    runner.screenshot = mock.Mock(return_value="daily")
+    runner.detector.matches.side_effect = lambda frame, name: (frame == "daily" and name == "daily_rewards", 0.9)
+    runner.point_at = mock.Mock(return_value=True)
+    runner.read_streak = mock.Mock(return_value=4)
+    runner.read_claim_button = mock.Mock(return_value=5)
+
+    def send(*_args, before_button_send=None):
+        if before_button_send is not None:
+            before_button_send()
+        runner.screenshot.return_value = "closing"
+        return True
+
+    runner.click = mock.Mock(side_effect=send)
+    with pytest.raises(errors.UnsafeGameState, match="never advanced"):
+        runner.click_claim_button(1, 5)
+
+    assert runner.click.call_count == 1
     assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
 
 

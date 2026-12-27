@@ -184,7 +184,8 @@ class Menus(GameScreen):
                 "private-network access."
             )
             try:
-                self.empty_code_field()
+                if self.shows(self.screenshot(), "private_panel"):
+                    self.empty_code_field()
             except Exception:
                 pass
         else:
@@ -197,11 +198,19 @@ class Menus(GameScreen):
     def press_join(self, wait: Callable[[], bool], look_first: Callable[[], None] | None = None) -> bool:
         """Press Join Server, twice if needed, and return what wait says about it."""
         attempt = 0
+        look = False
         try:
             while True:
                 time.sleep(0.4)
+                if look:
+                    try:
+                        self.wait_for("private_panel", 8.0)
+                    except TimeoutError:
+                        if attempt:
+                            return True  # the first click worked after all, only slowly
+                        raise
+                look = True
                 if not self.click(*PRIVATE_JOIN_BUTTON, before_button_send=look_first):
-                    self.wait_for("private_panel", 8.0)
                     continue
                 attempt += 1
                 try:
@@ -305,8 +314,11 @@ class Menus(GameScreen):
 
     def check_code_field(self, typed: Letters) -> None:
         """Right before joining: the field still has to show what was typed."""
-        shown = vision.letters_in_code_field(self.capture.grab())  # screenshot may wait for minutes
+        screen = self.capture.grab()  # screenshot may wait for minutes
         self.press_guard()
+        if not self.shows(screen, "private_panel"):
+            raise LookAgain
+        shown = vision.letters_in_code_field(screen)
         if len(shown) != len(typed) or any(
             abs(now - then) > 3 for letter, was in zip(shown, typed) for now, then in zip(letter, was)
         ):

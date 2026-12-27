@@ -53,6 +53,8 @@ def test_owner_private_join_retries_join_once_without_generating_or_typing_a_cod
     runner.input = mock.Mock()
     runner.tap = mock.Mock()
     runner.wait_until_gone = mock.Mock(side_effect=[TimeoutError("Enter dropped"), None, None])
+    runner.screenshot = mock.Mock(return_value="join panel")
+    runner.detector.matches.side_effect = lambda _screen, name: (name == "private_panel", 0.9)
 
     runner.open_private_slot(2)
 

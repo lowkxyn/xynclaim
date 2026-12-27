@@ -327,8 +327,8 @@ class RobloxSession(DailyPanel):
             if reconnected:
                 self.wait_for_services()
             # Roblox swallows the first synthetic click after it is focused by hand.
-            while not self.click(960, 300):
-                self.screenshot()
+            while not self.click(960, 300) and self.shows(self.screenshot(), "main_menu", "slot_select"):
+                pass
             time.sleep(0.5)
         else:
             try:

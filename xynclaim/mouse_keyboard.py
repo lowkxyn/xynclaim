@@ -9,7 +9,7 @@ from typing import Callable
 import pydirectinput
 
 from xynclaim import roblox_window
-from xynclaim.errors import FocusLost, PointerMoved
+from xynclaim.errors import FocusLost, PointerMoved, PressNotSent
 from xynclaim.roblox_window import SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 # DBOG looks at the keyboard once per frame, and a key that comes sooner after a click can get lost.
@@ -104,9 +104,9 @@ class DirectInput:
         expected = len(events)
         sent = self.user32.SendInput(expected, events, ctypes.sizeof(self.Input))
         if sent != expected:
-            raise RuntimeError(
-                f"Windows accepted only {sent}/{expected} mouse input events"
-            )
+            pressed = any(event.mi.dwFlags & self.MOUSEEVENTF_LEFTDOWN for event in events[:sent])
+            error = RuntimeError if pressed else PressNotSent
+            raise error(f"Windows accepted only {sent}/{expected} mouse input events")
 
     def _send_unicode_character(self, character: str) -> None:
         units = character.encode("utf-16-le")
@@ -165,6 +165,8 @@ class DirectInput:
                     self._plain_mouse_event(self.MOUSEEVENTF_LEFTUP),
                 )
             )
+        except PressNotSent:
+            raise
         except (Exception, KeyboardInterrupt):
             # A partial packet can leave the button down; release without another press.
             try:

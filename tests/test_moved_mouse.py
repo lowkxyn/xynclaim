@@ -80,6 +80,96 @@ def test_a_mouse_that_keeps_moving_ends_the_run_without_a_press(play, tmp_path):
     assert not saved.exists() or "pending_claim" not in saved.read_text(encoding="utf-8")
 
 
+SHARED = {"access_mode": "shared", "server_code": "Friend1"}
+
+
+@pytest.mark.parametrize("mouse_moves, access", [(True, {}), (True, SHARED), (False, SHARED)])
+def test_a_join_that_only_works_late_is_not_pressed_again(play, access, mouse_moves):
+    """The panel goes away while the app is about to press Join for the second time."""
+    def setup(game, runner):
+        user32 = ctypes.windll.user32
+        real, joins = user32.SetCursorPos, []
+
+        def set_cursor(x, y):
+            done = real(x, y)
+            left, top, width, height = game.client(ROBLOX)
+            on_join = (x, y) == (left + round(633 * width / 1920), top + round(686 * height / 1080))
+            if on_join and len(game.codes) == 1 and game.screen == "private_panel" and not joins:
+                joins.append(game.now)
+                game.after(0.01, lambda: game.show("blank"))
+                game.after(5.0, game._enter_world)
+                if mouse_moves:
+                    game.after(0.05, lambda: setattr(game, "cursor", (left + 5, top + 5)))
+            return done
+
+        user32.SetCursorPos = set_cursor
+
+    game, report = play({1: Slot(streak=3, join_refusals=1), 2: Slot()}, setup, **access)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+    in_the_middle = (960, 540)  # that's what the app clicks to get past the title
+    assert game.forbidden == [] and not [spot for spot in game.stray if spot[0] != "private_panel" and spot[1:] != in_the_middle]
+
+
+def test_the_panel_is_looked_at_before_the_second_join(play):
+    """It goes away in the moment between giving up on the first click and the second one."""
+    def setup(game, runner):
+        click = game._click_private_panel
+
+        def join(x, y):
+            joined = len(game.codes)
+            done = click(x, y)
+            if not joined and game.codes:
+                game.after(15.25, lambda: game.show("blank"))
+                game.after(20.0, game._enter_world)
+            return done
+
+        game._click_private_panel = join
+
+    game, report = play({1: Slot(streak=3, join_refusals=1), 2: Slot()}, setup)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == [] and len(game.codes) == 2
+    assert not [spot for spot in game.stray if spot[1:] == menus.PRIVATE_JOIN_BUTTON]
+
+
+def test_a_code_field_that_is_gone_is_not_emptied(play):
+    """Something closes the panel after the code was typed, and the app gives up on the slot."""
+    def setup(game, runner):
+        look = runner.check_code_field
+
+        def panel_closes(typed):
+            runner.check_code_field = look
+            game.show("world")
+            look(typed)
+
+        runner.check_code_field = panel_closes
+
+    game, _report = play({1: Slot(streak=3, daily=False)}, setup, access_mode="shared", server_code="Friend1")
+
+    assert not [spot for spot in game.stray if spot[0] == "world"]
+
+
+def test_the_first_click_after_a_launch_needs_the_main_menu(play):
+    """The mouse is moved, and meanwhile the game shows something else in the same place."""
+    def setup(game, runner):
+        moved_away(game, (960, 300), NOWHERE, 0.05, times=1)
+        real = ctypes.windll.user32.SetCursorPos
+
+        def set_cursor(x, y):
+            left, top, width, height = game.client(ROBLOX)
+            if (x, y) == (left + round(960 * width / 1920), top + round(300 * height / 1080)):
+                game.after(0.06, lambda: game.show("game_menu"))
+                game.after(3.0, lambda: game.show("main_menu"))
+                ctypes.windll.user32.SetCursorPos = real
+            return real(x, y)
+
+        ctypes.windll.user32.SetCursorPos = set_cursor
+
+    game, report = play({1: Slot(streak=3)}, setup, game={"running": True, "screen": "main_menu"})
+
+    assert not [spot for spot in game.stray if spot[0] == "game_menu"] and game.claims == [(1, 4)]
+
+
 @pytest.mark.parametrize("window", [(-1920, 0, 1920, 1080), (1920, 40, 1920, 1080)])
 def test_a_monitor_on_either_side_still_gets_its_clicks(play, window):
     game, report = play(

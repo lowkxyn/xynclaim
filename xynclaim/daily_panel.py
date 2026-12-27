@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from xynclaim import claim_state, ocr, paths, reports, server_access
-from xynclaim.errors import ClaimRefused, UnsafeGameState
+from xynclaim.errors import ClaimRefused, PressNotSent, UnsafeGameState
 from xynclaim.game_screen import POLL_INTERVAL
 from xynclaim.menus import Menus
 from xynclaim.reports import MAX_RECEIPTS
@@ -241,11 +241,14 @@ class DailyPanel(Menus):
 
     def click_claim_again(self, slot: int, day: int) -> bool:
         """Click once more if the button still offers this same day. False means it doesn't."""
-        while self.read_claim_button(self.screenshot()) == day:
+        while True:
+            screen = self.screenshot()
+            # The day can still be read for a moment on a panel that's closing.
+            if not self.shows(screen, "daily_rewards") or self.read_claim_button(screen) != day:
+                return False
             self.log(f"Slot {slot}: Claim Day {day} is still offered — clicking it once more")
             if self.click(*CLAIM_BUTTON):
                 return True
-        return False
 
     def first_claim_click(self, slot: int, day: int) -> bool:
         """Write down that this claim is about to happen, then click. The note goes again if nothing
@@ -259,8 +262,8 @@ class DailyPanel(Menus):
         self.mark_pending_claim(slot, day)
         try:
             clicked = self.click(*CLAIM_BUTTON, before_button_send=before_button_send)
-        except (Exception, KeyboardInterrupt):
-            if not button_attempted:
+        except (Exception, KeyboardInterrupt) as error:
+            if not button_attempted or isinstance(error, PressNotSent):
                 claim_state.clear_pending_claim(slot)
             raise
         if not clicked:
