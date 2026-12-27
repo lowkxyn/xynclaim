@@ -10,7 +10,7 @@ from xynclaim import claim_state
 from xynclaim.claim_state import DAILY_REWARDS
 from xynclaim.daily_panel import DAILY_GRACE_SECONDS, SLOW_PANEL_SECONDS, DailyPanel
 from xynclaim.errors import JoinCodeRejected
-from xynclaim.reports import PostClaimNavigationFailed, SlotResult
+from xynclaim.reports import CLICKED_BEFORE, PostClaimNavigationFailed, SlotResult
 from xynclaim.settings import recorded_day_today
 from xynclaim.slot_plan import SlotPlan
 
@@ -80,7 +80,7 @@ class SlotClaimer(DailyPanel, SlotPlan):
         except JoinCodeRejected:
             if not self.allow_public_fallback:
                 raise
-            self.open_public_fallback(visit.slot)
+            self.open_public_fallback()
             visit.server_route = "public_fallback"
 
     def read_and_save_receipt(self, result: SlotResult, screen: np.ndarray) -> None:
@@ -143,20 +143,18 @@ class SlotClaimer(DailyPanel, SlotPlan):
         slot = visit.slot
         saved = claim_state.load_claim_state().get(str(slot), {})
         pending = claim_state.read_pending_claim(saved)
-        if pending is not None:
-            # Claim was clicked and never seen to land. Not proof that it did: the panel may only have
-            # been slow. So the note stays, and the next panel settles it.
-            clicked = datetime.fromisoformat(pending.started_utc)
-            if self.day_clicked_today(saved) and not pending.refused and not pending.reported:
-                claim_state.add_to_pending_claim(slot, "reported")
-                self.log(f"Slot {slot}: no daily panel any more, so Day {pending.day} most likely landed")
-                self.claimed_days_today[slot] = (pending.day, clicked)
-                result = self.claimed_result(visit, pending.day)
-                result.detail = "Claim was clicked and the panel is gone, so it most likely landed. The next daily will show it"
-                return result
         day, reward = saved.get("claimed_day"), saved.get("reward")
         next_day, next_reward = saved.get("next_day"), saved.get("next_reward")
-        if day:
+        detail = "Daily panel did not appear after the world loaded"
+        if pending is not None and self.day_clicked_today(saved) and not pending.refused:
+            # Not proof that it landed: the panel may only have been slow, or an earlier run may have
+            # counted it already. So it isn't counted here, and the next panel settles the note.
+            day, reward = pending.day, DAILY_REWARDS[pending.day]
+            next_day = pending.day % 14 + 1
+            next_reward = DAILY_REWARDS[next_day]
+            detail = f"{CLICKED_BEFORE}, so Day {day} most likely landed. The next daily will show it"
+            self.log(f"Slot {slot}: {detail}")
+        elif day:
             self.log(
                 f"Slot {slot}: no daily available; last recorded Day {day} "
                 f"({reward}), next is Day {next_day} ({next_reward})"
@@ -171,7 +169,7 @@ class SlotClaimer(DailyPanel, SlotPlan):
             reward=reward,
             next_day=next_day,
             next_reward=next_reward,
-            detail="Daily panel did not appear after the world loaded",
+            detail=detail,
             server_route=visit.server_route,
         )
 

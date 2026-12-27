@@ -135,6 +135,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self._covered_since: float | None = None  # when a window was first seen over the button to click
         self._moving_since: float | None = None  # when the mouse was first moved off the button to click
         self.pause_problem = ""  # why Resume didn't work
+        self.confirmed_roblox: int | None = None  # the process Resume asked about, if it wasn't the run's own
         self.last_slot_failed = False
         self.try_again_presses: dict[int, int] = {}
         self.not_put_back = ""  # what a pause couldn't put back
@@ -349,13 +350,13 @@ class DBOGRunner(Pausing, SlotClaimer):
     def record_unsure_claims(self) -> None:
         """The run ends early. A slot whose Claim was clicked may still be waiting for its second try."""
         for slot in self.slots:
-            if not any(result.slot == slot and result.status.startswith("claimed") for result in self.results):
+            if not any(result.slot == slot and result.status.startswith(("claimed", "no_daily")) for result in self.results):
                 self.record_unsure_claim(slot)
 
     def record_unsure_claim(self, slot: int) -> None:
         """If the run ends right after the Claim click, say so. "Not attempted" would be wrong."""
         pending = claim_state.read_pending_claim(claim_state.load_claim_state().get(str(slot), {}))
-        if pending is None or pending.refused or pending.reported:
+        if pending is None or pending.refused:
             return
         if datetime.fromisoformat(pending.started_utc) < self.started_utc:
             return

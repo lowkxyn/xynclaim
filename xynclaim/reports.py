@@ -11,6 +11,7 @@ from pathlib import Path
 from xynclaim import APP_NAME, paths
 
 MAX_DIAGNOSTICS = 10
+CLICKED_BEFORE = "Claim was clicked before and the panel is gone"
 MAX_RECEIPTS = 30
 MAX_RUN_REPORTS = 50
 MAX_HISTORY_BYTES = 5 * 1024 * 1024
@@ -118,7 +119,9 @@ def render_text_report(report: RunReport) -> str:
                 f"next Day {slot.next_day}: {slot.next_reward}"
             )
         elif slot.status == "no_daily":
-            if slot.day:
+            if slot.detail.startswith(CLICKED_BEFORE):
+                summary = f"NO DAILY; {slot.detail}"
+            elif slot.day:
                 summary = (
                     f"NO DAILY; last recorded Day {slot.day}: {slot.reward}; "
                     f"next Day {slot.next_day}: {slot.next_reward}"

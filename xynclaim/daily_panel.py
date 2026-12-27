@@ -9,7 +9,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from xynclaim import claim_state, ocr, paths, reports
+from xynclaim import claim_state, ocr, paths, reports, server_access
 from xynclaim.errors import ClaimRefused, UnsafeGameState
 from xynclaim.game_screen import POLL_INTERVAL
 from xynclaim.menus import Menus
@@ -189,7 +189,7 @@ class DailyPanel(Menus):
             if self.offers_try_again():
                 pressed = self.try_again_presses.get(slot, 0)
                 if pressed == len(TRY_AGAIN_WAITS):
-                    claim_state.add_to_pending_claim(slot, "refused")
+                    claim_state.mark_claim_refused(slot)
                     raise ClaimRefused(
                         f"DBOG refused Day {day} {len(TRY_AGAIN_WAITS) + 1} times (\"Try Again\"). "
                         "It's still there to claim, so run this slot again later", day
@@ -284,6 +284,9 @@ class DailyPanel(Menus):
                 return None, screen
             if lines is None:
                 return None, screen
+            if server_access.contains_secret(" ".join(lines), self.server_code):
+                self.log("The shared code is on screen next to the reward, so neither is kept")
+                return None, np.zeros_like(screen)
             rewards = ocr.parse_rewards(lines)
             if rewards:
                 return rewards, screen

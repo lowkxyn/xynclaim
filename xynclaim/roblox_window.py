@@ -210,6 +210,12 @@ def wait_for_stable_geometry(
     raise RuntimeError("Roblox window size didn't stabilize after launch")
 
 
+def process_id(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
 def _process_image_name(hwnd: int) -> str:
     pid = wintypes.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))

@@ -331,11 +331,8 @@ class Menus(GameScreen):
                 return
         raise RuntimeError("the code may still be on DBOG's join panel. Leave that panel to clear it")
 
-    def open_public_fallback(self, slot: int) -> None:
-        self.log(
-            f"Slot {slot}: private access was rejected — using explicitly enabled "
-            "public-server fallback"
-        )
+    def open_public_fallback(self) -> None:
+        self.log("Private access was rejected — using explicitly enabled public-server fallback")
         self.click_until_gone(960, 910, "private_panel", 12.0)  # Quick Join
 
     def prepare_menu(self) -> None:

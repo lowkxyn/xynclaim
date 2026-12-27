@@ -58,6 +58,7 @@ def bare_runner(**attrs):
         slot_mismatch_policies={},
         sequence_align_targets={},
         claimed_days_today={},
+        confirmed_roblox=None,
         sync_day_one_seen=set(),
         _window_restore=None,
         _shared_code_may_be_visible=False,
@@ -831,7 +832,7 @@ class ProcessSlotTests(unittest.TestCase):
             result = runner.process_slot(1)
 
         private.assert_called_once_with(1)
-        fallback.assert_called_once_with(1)
+        fallback.assert_called_once_with()
         self.assertEqual(result.server_route, "public_fallback")
 
     def test_private_rejection_does_not_use_public_fallback_without_opt_in(self):

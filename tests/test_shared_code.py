@@ -194,6 +194,19 @@ def test_letters_that_touch_still_count(play):
     assert game.codes == [CODE, CODE]
 
 
+@pytest.mark.parametrize("letter", range(1, len(CODE) + 1))
+def test_a_missing_letter_is_seen_among_letters_that_touch(play, letter):
+    def setup(game):
+        game.touching_letters = {2, 3, 5, 6}
+        game.lost_letters = {letter}
+        game.right_code = None  # DBOG would take the short one
+
+    game, report = join(play, setup)
+
+    both_claimed(game, report)
+    assert game.codes == [CODE, CODE]
+
+
 def test_your_own_server_is_joined_without_typing(play):
     game, report = play({1: Slot(streak=3), 2: Slot()})
 
@@ -229,7 +242,7 @@ def field(name=None):
     return screen
 
 
-def test_real_letters_are_counted_and_dbogs_own_words_are_not():
+def test_letters_are_counted_and_dbogs_own_words_are_not():
     assert len(vision.letters_in_code_field(field("code_field_three_letters.png"))) == 3
     assert vision.letters_in_code_field(field("code_field_invalid_code.png")) == []
     assert vision.letters_in_code_field(field()) == []

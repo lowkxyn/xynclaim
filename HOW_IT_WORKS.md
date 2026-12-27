@@ -74,7 +74,7 @@ towards any time limit.
 | claimed verified | Claimed, and the reward popup was read |
 | claimed unverified | Claim accepted, but the popup couldn't be read |
 | claimed global locked | DBOG gave the "+10 Mastery Points" global-lock reward instead |
-| no daily | Already claimed today, or no panel appeared |
+| no daily | Already claimed today, or no panel appeared. If Claim was clicked before without the run seeing it land, it says that, and it isn't counted as claimed |
 | held | Not claimed on purpose (one of your rules) |
 | unavailable / not attempted / failed | Slot missing, run stopped early, or an error |
 

@@ -8,7 +8,8 @@ import pytest
 
 from fake_game import OTHER_APP, ROBLOX, XYNCLAIM, Slot
 from test_whole_runs import outcomes
-from xynclaim import bridge, paths, stats, webhook
+from xynclaim import bridge, claim_state, paths, stats, webhook
+from xynclaim.history import read_history
 from xynclaim.reports import SlotResult
 from xynclaim.settings import default_settings, save_settings
 
@@ -45,9 +46,8 @@ def fails_once(runner, name, error):
 # A claim nobody saw land still says which day the slot was on
 
 
-@pytest.mark.parametrize("reported", [False, True])
-def test_the_day_of_an_unsure_claim_counts_for_lining_up(play, reported):
-    note = {"day": 5, "started_utc": "2026-12-25T00:10:00+00:00", "reported": reported}
+def test_the_day_of_an_unsure_claim_counts_for_lining_up(play):
+    note = {"day": 5, "started_utc": "2026-12-25T00:10:00+00:00"}
     saved = {"1": {"claimed_day": 4, "next_day": 5, "claimed_utc": "2026-12-24T00:40:00+00:00", "pending_claim": note}}
 
     game, report = play({1: Slot(streak=5, daily=False), 2: Slot(streak=8)}, saved=saved,
@@ -318,3 +318,81 @@ def test_longest_streak_and_run_time_go_by_real_runs_and_dbog_days():
 
     assert totals["longest_streak_days"] == 3
     assert totals["avg_run_seconds"] == 600
+
+
+# One claim is counted once, whatever couldn't be saved
+
+
+@pytest.mark.parametrize("failing", ["the claimed day", "the reward", "the receipt", "nothing"])
+def test_one_claim_is_counted_once_even_if_saving_it_failed(play, monkeypatch, failing):
+    slots = {1: Slot(streak=3)}
+
+    def break_it(game, runner):
+        if failing == "nothing":
+            return
+        if failing == "the receipt":
+            fails_once(runner, "save_receipt_region", OSError("disk"))
+            return
+        real, calls = claim_state.update_claim_state, []
+
+        def update(*args, **options):
+            calls.append(1)
+            if len(calls) == {"the claimed day": 1, "the reward": 2}[failing]:
+                raise OSError("disk")
+            return real(*args, **options)
+
+        monkeypatch.setattr(claim_state, "update_claim_state", update)
+
+    first, _ = play(slots, break_it)
+    again, report = play(slots, game=december(25, 1, 30))
+
+    counted = stats.summarize(read_history(paths.HISTORY_PATH), claim_state.load_claim_state(), 12)
+    assert first.claims + again.claims == [(1, 4)]
+    assert outcomes(report) == {1: "no_daily"}
+    assert counted["totals"]["claims"] == 1
+
+
+@pytest.mark.parametrize("delay, claimed", [(18, True), (60, False)])
+def test_a_panel_that_comes_late_after_a_click_that_did_nothing_is_not_counted(play, delay, claimed):
+    note = {"day": 4, "started_utc": "2026-12-25T00:10:00+00:00"}
+    game, report = play({1: Slot(streak=3, panel_delay=delay)},
+                        saved={"1": {"claimed_day": 3, "next_day": 4, "claimed_utc": "2026-12-24T00:40:00+00:00", "pending_claim": note}})
+
+    counted = stats.summarize(read_history(paths.HISTORY_PATH), {}, 12)
+    assert game.claims == [(1, 4)] * claimed and counted["totals"]["claims"] == claimed
+    assert outcomes(report) == {1: "claimed_verified" if claimed else "no_daily"}
+
+
+@pytest.mark.parametrize("record", [
+    '{"1": {"claimed_day": 14, "next_day": 1, "claimed_utc": "2026-12-20T00:31:00+00:00"}}',
+    '{"1": {"claimed_day": 14, "next_day": 1, "claimed_utc": "2026-12-24T00:31:00+00:00"}}',
+    '{"1": {"claimed_day": 14, "next_day": 1, "claimed_utc": "2026-12-20T00:31:00+00:00",'
+    ' "pending_claim": {"day": 1, "started_utc": "2026-12-21T00:31:00+00:00"}}}',
+])
+@pytest.mark.parametrize("streak, claimed", [(1, [(1, 2)]), (0, [])])
+def test_only_the_panel_decides_whether_an_automatic_run_skips_day_one(app, record, streak, claimed):
+    def setup(_game, _api):
+        paths.CLAIM_STATE_PATH.write_text(record)
+
+    game, _ = app({1: Slot(streak=streak)}, setup, slot_count=1, scheduled_day1="hold")
+
+    assert game.claims == claimed
+
+
+# A shared code next to the reward
+
+
+@pytest.mark.parametrize("shown", ["Friend1", "FRIEND1", "Fri end1"])
+def test_a_code_next_to_the_reward_is_not_kept_anywhere(play, tmp_path, shown):
+    def setup(game, _runner):
+        real = game.labels
+        game.labels = lambda: real() + ([(960, 148, shown)] if game.now < game.toast_until else [])
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, access_mode="shared", server_code="Friend1")
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+    assert outcomes(report) == {1: "claimed_unverified", 2: "claimed_unverified"}
+    posted = str(webhook.webhook_payload(report))
+    kept = [file.read_text(encoding="utf-8", errors="ignore") for file in tmp_path.rglob("*") if file.is_file()]
+    for text in [*kept, *game.lines, str(report), posted]:
+        assert shown not in text and "Friend1" not in text

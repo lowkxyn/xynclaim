@@ -22,8 +22,9 @@ def pending_runner(day):
     return runner
 
 
-@pytest.mark.parametrize("hours_ago, status", [(0, "claimed_unverified"), (24, "no_daily"), (24 * 9, "no_daily")])
-def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files, hours_ago, status):
+@pytest.mark.parametrize("inspect", [False, True])
+@pytest.mark.parametrize("hours_ago", [0, 24, 24 * 9])
+def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files, hours_ago, inspect):
     claim_state.mark_pending_claim(1, 5)
     state = json.loads(paths.CLAIM_STATE_PATH.read_text(encoding="utf-8"))
     clicked = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
@@ -33,11 +34,14 @@ def test_no_panel_is_not_proof_that_an_unsure_claim_landed(engine_files, hours_a
     runner.wait_for_daily_or_world.return_value = ("world", "world")
     runner.wait_for_daily_grace = mock.Mock(return_value=(False, None))
 
+    runner.inspect_only = inspect
+    before = claim_state.load_claim_state()
+
     result = runner.process_slot(1)
 
-    assert result.status == status and ("most likely landed" in result.detail) == (hours_ago == 0)
+    assert result.status == "no_daily" and ("most likely landed" in result.detail) == (hours_ago == 0)
     # The note stays either way, so the next panel can settle it.
-    assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
+    assert claim_state.load_claim_state() == before
     runner.click_claim_button.assert_not_called()
 
 

@@ -5,9 +5,11 @@ import time
 from datetime import datetime, timezone
 
 from xynclaim import roblox_window
-from xynclaim.errors import FocusLost, ResetPassed, RobloxBox, RobloxClosed, RunStopped
+from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RobloxBox, RobloxClosed, RunStopped
 from xynclaim.reports import SlotResult, what_went_wrong
 from xynclaim.roblox_session import RobloxSession
+
+WHICHEVER_OPENS_NEXT = 0  # not a process Windows ever gives an app
 
 
 class Pausing(RobloxSession):
@@ -19,7 +21,7 @@ class Pausing(RobloxSession):
 
     def pause(self) -> None:
         """Stand still until Resume, then get the game ready for the next slot."""
-        self.asked_about_account = False
+        self.confirmed_roblox = None
         self.pause_problem = ""
         self.game_ready = False
         while True:
@@ -75,6 +77,10 @@ class Pausing(RobloxSession):
                 self.open_game()
         except RunStopped:
             raise
+        except JoinCodeRejected:
+            self.pause_problem = (
+                "DBOG didn't let the run into the private server. Join any server in Roblox yourself, then press RESUME"
+            )
         except FocusLost:
             self.pause_problem = "You left Roblox before the run could carry on. Press RESUME to try again"
         except Exception as error:
@@ -91,13 +97,14 @@ class Pausing(RobloxSession):
         if self.process_running() and roblox_window.find_roblox_window(self.roblox_pid):
             return ""
         another = roblox_window.find_roblox_window()
-        if another is None and self.opened_roblox:
-            return ""  # open_game opens it again, like it did at the start
-        if another is not None and self.asked_about_account:
-            return ""
-        self.asked_about_account = True
         if another is None:
+            if self.opened_roblox:
+                return ""  # open_game opens it again, like it did at the start
+            self.confirmed_roblox = WHICHEVER_OPENS_NEXT
             return "Roblox is closed. Open DBOG again on the same account, then press RESUME"
+        asked_about, self.confirmed_roblox = self.confirmed_roblox, roblox_window.process_id(another.hwnd)
+        if asked_about in {WHICHEVER_OPENS_NEXT, self.confirmed_roblox}:
+            return ""
         return "This isn't the Roblox the run was using. If it's on the same account, press RESUME again"
 
     # Walking off after pressing Pause

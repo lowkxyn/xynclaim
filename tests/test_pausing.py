@@ -189,6 +189,83 @@ def test_a_roblox_the_run_does_not_know_needs_a_second_resume(play, game_was_ope
     assert 400 <= asked < 401
 
 
+@pytest.mark.parametrize("game_was_open", [True, False])
+def test_every_roblox_the_run_does_not_know_is_asked_about(play, game_was_open):
+    game, report = play(
+        {1: Slot(streak=3), 2: Slot()},
+        at_pause((300, close_roblox), (310, open_roblox), (400, resume), (410, close_roblox), (420, open_roblox),
+                 (500, resume), (600, resume)),
+        game=ALREADY_OPEN if game_was_open else None,
+    )
+
+    went_perfectly(game, report)
+    assert len(moments(game, "This isn't the Roblox the run was using")) == 2
+    assert not input_sent(game, 310, 600)
+
+
+def test_a_roblox_that_is_swapped_right_after_the_answer_is_not_used(play):
+    def swap_while_attaching(game, runner):
+        real = runner.ensure_roblox_window
+
+        def ensure(*args, **options):
+            if runner.confirmed_roblox:
+                game.close_roblox()
+                game.open_roblox()
+                runner.ensure_roblox_window = real
+            return real(*args, **options)
+
+        runner.ensure_roblox_window = ensure
+        resume(game, runner)
+
+    game, report = play(
+        {1: Slot(streak=3), 2: Slot()},
+        at_pause((300, close_roblox), (310, open_roblox), (400, resume), (500, swap_while_attaching),
+                 (600, resume), (700, resume)), game=ALREADY_OPEN,
+    )
+
+    went_perfectly(game, report)
+    assert not input_sent(game, 310, 700)
+    assert len(moments(game, "This isn't the Roblox the run was using")) == 2
+
+
+def left_at(screen):
+    def leave(game, runner):
+        game.show(screen)
+        game.right_code = "changed"
+
+    return leave
+
+
+@pytest.mark.parametrize("screen", ["server_menu", "private_panel"])
+def test_a_code_that_stopped_working_during_the_pause_uses_the_public_server_you_allowed(play, screen):
+    def setup(game, runner):
+        game.right_code = "Friend1"
+        at_pause((300, left_at(screen)), (400, resume))(game, runner)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, access_mode="shared", server_code="Friend1",
+                        allow_public_fallback=True)
+
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == [] and not game.forbidden
+    assert report.slots[1].server_route == "public_fallback"
+    assert len(moments(game, "Paused.")) == 1
+
+
+def test_a_code_that_stopped_working_during_the_pause_says_what_to_do(play):
+    def join_by_hand(game, _runner):
+        game.player_opens(ROBLOX)
+        game.show("world")
+
+    def setup(game, runner):
+        game.right_code = "Friend1"
+        at_pause((300, left_at("private_panel")), (400, resume), (600, join_by_hand), (700, resume))(game, runner)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, access_mode="shared", server_code="Friend1")
+
+    assert moments(game, "DBOG didn't let the run into the private server. Join any server in Roblox yourself")
+    # It went on, and then slot 2 couldn't get in either.
+    assert outcomes(report) == {1: "claimed_verified", 2: "server_code_invalid"}
+
+
 def test_a_second_roblox_next_to_it_does_not_matter(play):
     def open_another(game, _runner):
         game.windows[SECOND_ROBLOX] = (50, 50, 1296, 759)

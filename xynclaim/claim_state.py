@@ -81,7 +81,6 @@ class PendingClaim:
     day: int
     started_utc: str
     refused: bool = False  # DBOG said "Try Again" until the run gave up
-    reported: bool = False  # a run has already counted it as claimed
 
 
 def read_pending_claim(record: dict[str, object]) -> PendingClaim | None:
@@ -94,7 +93,7 @@ def read_pending_claim(record: dict[str, object]) -> PendingClaim | None:
         return None
     if not makes_sense:
         return None
-    return PendingClaim(day, started_utc, note.get("refused") is True, note.get("reported") is True)
+    return PendingClaim(day, started_utc, note.get("refused") is True)
 
 
 def mark_pending_claim(slot: int, day: int) -> None:
@@ -112,13 +111,13 @@ def mark_pending_claim(slot: int, day: int) -> None:
         _write_claim_state_unlocked(state)
 
 
-def add_to_pending_claim(slot: int, fact: str) -> None:
-    """Add "refused" or "reported" to the slot's note."""
+def mark_claim_refused(slot: int) -> None:
+    """Add to the slot's note that DBOG refused the claim."""
     with paths.exclusive_file_lock(paths.STATE_LOCK_PATH):
         state = _load_claim_state_unlocked()
         note = state.get(str(slot), {}).get("pending_claim")
         if isinstance(note, dict):
-            note[fact] = True
+            note["refused"] = True
             _write_claim_state_unlocked(state)
 
 

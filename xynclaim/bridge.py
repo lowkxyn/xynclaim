@@ -471,15 +471,6 @@ class XynClaimAPI:
         settings = self._settings()
         automatic = "scheduled_day1" in config
         skip_day_one = config.get("scheduled_day1") == "hold"
-        if skip_day_one:
-            modes = dict(settings.sequence_modes)
-            state = claim_state.load_claim_state()
-            # The planner's hold mode is the existing way to suppress a Day 1 claim.
-            for slot in slots:
-                observed = state.get(str(slot), {})
-                if isinstance(observed, dict) and observed.get("next_day") == 1:
-                    modes[slot] = "hold"
-            settings = replace(settings, sequence_modes=modes)
         decision = plan_sequence_claims(settings, slots, claim_state.load_claim_state())
         due_slots = list(decision.due_slots)
         if not due_slots:
@@ -512,7 +503,7 @@ class XynClaimAPI:
                     server_code=shared_code,
                     server_profile=profile,
                     configured_slot_count=slot_count,
-                    # A slot can be on Day 1 without its last claim saying so.
+                    # Only the panel knows: you may have claimed Day 1 yourself since the last run.
                     min_claim_day=2 if skip_day_one else 1,
                     allow_public_fallback=public_fallback,
                     run_display=run_display,

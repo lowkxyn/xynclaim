@@ -11,7 +11,7 @@ from typing import Callable
 
 from xynclaim import APP_NAME, paths, pc_settings, roblox_window, vision, window_size
 from xynclaim.daily_panel import DailyPanel
-from xynclaim.errors import FocusLost, RobloxBox, RobloxClosed
+from xynclaim.errors import FocusLost, JoinCodeRejected, RobloxBox, RobloxClosed
 from xynclaim.menus import MAIN_MENU_TIMEOUT
 from xynclaim.pc_settings import GRAPHICS_BARS
 from xynclaim.roblox_box import RECONNECT_BUTTON
@@ -210,9 +210,7 @@ class RobloxSession(DailyPanel):
         return "RobloxPlayerBeta.exe" in result.stdout
 
     def attach_roblox_process(self, geometry: RobloxGeometry) -> None:
-        pid = wintypes.DWORD()
-        ctypes.windll.user32.GetWindowThreadProcessId(geometry.hwnd, ctypes.byref(pid))
-        process_id = int(pid.value)
+        process_id = roblox_window.process_id(geometry.hwnd)
         handle = ctypes.windll.kernel32.OpenProcess(
             0x00100000 | 0x1000 | 0x0200 | 0x0001, False, process_id
         )
@@ -248,7 +246,7 @@ class RobloxSession(DailyPanel):
         roblox_window.ensure_default_desktop()
         deadline = self.clock() + 15.0
         # After a pause there may be a second Roblox open. The run goes on in its own one.
-        own = self.roblox_pid if only_this_roblox or self.process_running() else None
+        own = self.roblox_pid if only_this_roblox or self.process_running() else self.confirmed_roblox
         while self.clock() < deadline:
             self.check_stopped()
             geometry = roblox_window.find_roblox_window(own)
@@ -259,12 +257,14 @@ class RobloxSession(DailyPanel):
                     return True
             if only_this_roblox and not self.process_running():
                 raise RobloxClosed("Roblox closed during the run")
+            if self.confirmed_roblox and own == self.confirmed_roblox and geometry is None:
+                break
             if not self.roblox_running():
                 break
             time.sleep(0.5)
 
         self.check_stopped()
-        if only_this_roblox:
+        if only_this_roblox or self.confirmed_roblox:
             raise RobloxClosed("Roblox's window is gone")
         if roblox_window.find_roblox_window(own) is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
@@ -359,7 +359,12 @@ class RobloxSession(DailyPanel):
         for _ in range(3):
             if self.shows(screen, "server_menu", "private_panel"):
                 # These two have no way back, so go in and leave from there. Nothing is claimed on the way.
-                self.join_private_server()
+                try:
+                    self.join_private_server()
+                except JoinCodeRejected:
+                    if not self.allow_public_fallback:
+                        raise
+                    self.open_public_fallback()
                 self.find_daily_panel()
             try:
                 self.leave_server()

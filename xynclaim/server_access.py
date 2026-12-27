@@ -1,6 +1,8 @@
 """Check a shared server code and its label, and keep the code out of logs."""
 from __future__ import annotations
 
+import re
+
 
 def normalize_server_code(value: str) -> str:
     """Validate without assuming DBOG's undocumented code alphabet."""
@@ -28,5 +30,14 @@ def normalize_profile_name(value: str, access_mode: str, server_code: str = "") 
     return name
 
 
+def _pattern(secret: str) -> re.Pattern[str]:
+    """Also the code the way OCR reads it: in other capitals, or with a space somewhere."""
+    return re.compile(r"\s*".join(map(re.escape, secret)), re.IGNORECASE)
+
+
 def redact_secret(value: str, secret: str) -> str:
-    return value.replace(secret, "[REDACTED]") if secret else value
+    return _pattern(secret).sub("[REDACTED]", value) if secret else value
+
+
+def contains_secret(value: str, secret: str) -> bool:
+    return bool(secret) and _pattern(secret).search(value) is not None

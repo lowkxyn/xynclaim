@@ -260,7 +260,7 @@
       } else if (result.status === "no_daily") {
         kind = "held";
         tag = "No daily";
-        text = "Nothing to claim";
+        text = String(result.detail || "").startsWith("Claim was clicked before") ? "Most likely claimed" : "Nothing to claim";
         title = result.detail || "";
       } else {
         kind = "bad";

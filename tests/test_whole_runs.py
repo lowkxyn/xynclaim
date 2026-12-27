@@ -332,11 +332,11 @@ def test_a_roblox_that_takes_a_moment_to_close_is_no_problem(play, seconds):
 
 
 @pytest.mark.parametrize("day", [4, 14])
-def test_a_panel_that_shuts_itself_after_the_claim_counts_as_claimed(play, day):
+def test_a_panel_that_shuts_itself_after_the_claim_most_likely_claimed(play, day):
     game, report = play({1: Slot(streak=day - 1, closes_panel=True), 2: Slot(streak=3)})
 
     assert game.claims == [(1, day), (2, 4)] and report.errors == []
-    assert outcomes(report) == {1: "claimed_unverified", 2: "claimed_verified"}
+    assert outcomes(report) == {1: "no_daily", 2: "claimed_verified"}
     assert report.slots[0].day == day and "most likely landed" in report.slots[0].detail
 
     # The next daily settles it.
@@ -498,12 +498,12 @@ def test_a_refused_claim_is_never_called_claimed(play):
     assert game.claims == [] and outcomes(report) == {1: "no_daily"}
 
 
-def test_an_unsure_claim_is_counted_once(play):
+def test_an_unsure_claim_is_never_counted(play):
     slots = {1: Slot(streak=3, closes_panel=True)}
     _game, first = play(slots)
     _game, second = play(slots)
 
-    assert outcomes(first) == {1: "claimed_unverified"} and outcomes(second) == {1: "no_daily"}
+    assert outcomes(first) == {1: "no_daily"} and outcomes(second) == {1: "no_daily"}
 
 
 # "Try Again"

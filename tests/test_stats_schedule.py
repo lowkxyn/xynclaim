@@ -95,7 +95,7 @@ def test_run_prefs_round_trip_and_old_file(tmp_path):
     assert "NEVER-SAVE" not in path.read_text(encoding="utf-8")
 
 
-def test_scheduled_day1_uses_existing_hold_mode(tmp_path):
+def test_a_scheduled_run_opens_every_slot_and_leaves_day_one_to_the_panel(tmp_path):
     api = XynClaimAPI(tmp_path / "settings.json")
     report = reports.RunReport("test", "start", "finish", 1.0, "owner", "private", 2, [], [])
     runner = mock.MagicMock()
@@ -107,9 +107,9 @@ def test_scheduled_day1_uses_existing_hold_mode(tmp_path):
                                  "close_when_done": False, "public_fallback": False,
                                  "scheduled_day1": "hold"})
         api._worker.join(2)
-    assert started["slots"] == [2]
-    assert started["held_slots"] == [1]
-    assert runner_type.call_args.kwargs["slot_mismatch_policies"] == {2: "align"}
+    assert started["slots"] == [1, 2]
+    assert not started["held_slots"]
+    assert runner_type.call_args.kwargs["min_claim_day"] == 2
 
 
 def test_receipt_rejects_traversal(tmp_path, monkeypatch):
