@@ -285,12 +285,25 @@ class DailyPanel(Menus):
             if lines is None:
                 return None, screen
             if server_access.contains_secret(" ".join(lines), self.server_code):
-                self.log("The shared code is on screen next to the reward, so neither is kept")
-                return None, np.zeros_like(screen)
+                return None, screen  # hide_shared_code takes care of the picture
             rewards = ocr.parse_rewards(lines)
             if rewards:
                 return rewards, screen
         return [], screen
+
+    def hide_shared_code(self, screen: np.ndarray) -> np.ndarray:
+        """The picture for the receipt, or a black one if the shared code is on it or that can't be read."""
+        if not self.server_code:
+            return screen
+        top, bottom, left, right = RECEIPT_REGION
+        try:
+            lines = ocr.ocr_lines(screen[top:bottom, left:right, :3])
+        except Exception:
+            lines = None
+        if lines is not None and not server_access.contains_secret(" ".join(lines), self.server_code):
+            return screen
+        self.log("The receipt picture is left black, because the shared code is on it or that couldn't be checked")
+        return np.zeros_like(screen)
 
     def save_receipt_region(self, screen: np.ndarray, slot: int) -> Path:
         paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)

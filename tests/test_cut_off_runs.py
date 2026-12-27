@@ -4,14 +4,18 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from unittest import mock
 
+import cv2
+import numpy as np
 import pytest
 
 from fake_game import OTHER_APP, ROBLOX, XYNCLAIM, Slot
+from test_core import bare_runner
 from test_whole_runs import outcomes
-from xynclaim import bridge, claim_state, paths, stats, webhook
+from xynclaim import bridge, claim_state, ocr, paths, stats, webhook
 from xynclaim.history import read_history
 from xynclaim.reports import SlotResult
 from xynclaim.settings import default_settings, save_settings
+from xynclaim.slot_claimer import Visit
 
 DAY_ONE_TOGETHER = {1: "sync", 2: "sync"}
 
@@ -380,6 +384,40 @@ def test_only_the_panel_decides_whether_an_automatic_run_skips_day_one(app, reco
 
 
 # A shared code next to the reward
+
+
+@pytest.fixture
+def receipt(engine_files, monkeypatch):
+    """The saved receipt picture of a panel with the shared code on it, for what the reader makes of it."""
+    def save(reader, locked=False, code="Friend1"):
+        runner = bare_runner(server_code=code, access_mode="shared" if code else "owner", clock=lambda: 1)
+        runner.detector.matches.return_value = (locked, 0.9)
+        monkeypatch.setattr(ocr, "ocr_lines", reader)
+        result = runner.claimed_result(Visit(1, 0), 4)
+        runner.read_and_save_receipt(result, np.full((1080, 1920, 4), 200, np.uint8))
+        return result, cv2.imread(str(paths.REPORT_DIR / result.receipt_image))
+    return save
+
+
+REWARD = ["Daily reward", "You received +1,250 Zeni."]
+
+
+@pytest.mark.parametrize("locked", [True, False])
+@pytest.mark.parametrize("lines", [REWARD + ["FRI END1"], None, OSError])
+def test_a_receipt_that_shows_the_code_or_cannot_be_read_is_black(receipt, lines, locked):
+    reader = mock.Mock(side_effect=lines) if lines is OSError else mock.Mock(return_value=lines)
+
+    result, picture = receipt(reader, locked)
+
+    assert not picture.any()
+    assert result.status == ("claimed_global_locked" if locked else "claimed_unverified")
+
+
+@pytest.mark.parametrize("code, lines", [("Friend1", REWARD), ("", REWARD), ("", None)])
+def test_other_receipts_are_kept_as_they_are(receipt, code, lines):
+    _result, picture = receipt(mock.Mock(return_value=lines), code=code)
+
+    assert (picture == 200).all()
 
 
 @pytest.mark.parametrize("shown", ["Friend1", "FRIEND1", "Fri end1"])

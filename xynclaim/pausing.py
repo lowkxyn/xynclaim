@@ -95,10 +95,12 @@ class Pausing(RobloxSession):
         going on there would claim that account's dailies.
         """
         if self.process_running() and roblox_window.find_roblox_window(self.roblox_pid):
+            self.confirmed_roblox = self.roblox_pid
             return ""
         another = roblox_window.find_roblox_window()
         if another is None:
             if self.opened_roblox:
+                self.confirmed_roblox = None
                 return ""  # open_game opens it again, like it did at the start
             self.confirmed_roblox = WHICHEVER_OPENS_NEXT
             return "Roblox is closed. Open DBOG again on the same account, then press RESUME"

@@ -108,7 +108,7 @@ class SlotClaimer(DailyPanel, SlotPlan):
             claim_state.update_claim_state(
                 slot, day, verification=result.verification, received_reward=result.received_reward
             )
-        receipt = self.save_receipt_region(screen, slot).name
+        receipt = self.save_receipt_region(self.hide_shared_code(screen), slot).name
         result.receipt_image = receipt
         if result.status == "claimed_global_locked":
             self.log(

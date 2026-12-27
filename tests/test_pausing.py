@@ -228,6 +228,38 @@ def test_a_roblox_that_is_swapped_right_after_the_answer_is_not_used(play):
     assert len(moments(game, "This isn't the Roblox the run was using")) == 2
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_another_roblox_that_opens_while_the_window_settles_is_not_used(play, own):
+    """Its own Roblox, or one you confirmed, is closed at the worst moment and another one opens."""
+    def swap_while_settling(game, runner):
+        real = runner.wait_until_window_settles
+
+        def settle(*args):
+            runner.wait_until_window_settles = real
+            game.close_roblox()
+            game.open_roblox()
+            return real(*args)
+
+        runner.wait_until_window_settles = settle
+        resume(game, runner)
+
+    before = [] if own else [(300, close_roblox), (310, open_roblox), (400, resume)]
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        at_pause(*before, (500, swap_while_settling), (600, resume), (700, resume)), game=ALREADY_OPEN)
+
+    went_perfectly(game, report)
+    assert not input_sent(game, 520, 700)
+    assert len(moments(game, "This isn't the Roblox the run was using")) == (1 if own else 2)
+
+
+def test_resume_opens_roblox_again_after_you_closed_the_one_it_asked_about(play):
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        at_pause((300, close_roblox), (310, open_roblox), (400, resume), (410, close_roblox), (500, resume)))
+
+    went_perfectly(game, report)
+    assert len(moments(game, "Launching Dragon Generations directly")) == 2
+
+
 def left_at(screen):
     def leave(game, runner):
         game.show(screen)

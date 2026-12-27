@@ -135,7 +135,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self._covered_since: float | None = None  # when a window was first seen over the button to click
         self._moving_since: float | None = None  # when the mouse was first moved off the button to click
         self.pause_problem = ""  # why Resume didn't work
-        self.confirmed_roblox: int | None = None  # the process Resume asked about, if it wasn't the run's own
+        self.confirmed_roblox: int | None = None  # the only process Resume may go on with
         self.last_slot_failed = False
         self.try_again_presses: dict[int, int] = {}
         self.not_put_back = ""  # what a pause couldn't put back

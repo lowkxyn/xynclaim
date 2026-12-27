@@ -41,6 +41,23 @@ def test_claim_is_never_pressed_somewhere_else(play, to, seconds):
     assert game.claims == [(1, 4), (2, 1)] and report.errors == []
 
 
+def test_generate_is_never_pressed_when_the_window_moves_during_the_last_look_at_the_code(play):
+    def setup(game, runner):
+        look = runner.check_code_field
+
+        def look_while_the_window_moves(typed):
+            look(typed)
+            runner.check_code_field = look
+            x, y, width, height = game.windows[ROBLOX]
+            game.windows[ROBLOX] = (x, y + 71, width, height)  # where Join was is Generate now
+
+        runner.check_code_field = look_while_the_window_moves
+
+    game, report = play({1: Slot(streak=3), 2: Slot()}, setup, access_mode="shared", server_code="Friend1")
+
+    assert game.forbidden == [] and game.claims == [(1, 4), (2, 1)]
+
+
 @pytest.mark.parametrize("seconds", [0.03, 0.05])
 def test_generate_is_never_pressed_instead_of_the_code_field(play, seconds):
     game, report = play(

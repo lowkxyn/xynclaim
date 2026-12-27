@@ -78,6 +78,9 @@ class RobloxSession(DailyPanel):
         self.input.set_geometry(self.geometry)
 
     def wait_until_window_settles(self, only_this_roblox: bool = False) -> None:
+        # The slots belong to this Roblox's account. At the start of a run any window will do.
+        only_this_roblox = only_this_roblox or bool(self.confirmed_roblox)
+
         def keep_waiting() -> None:
             self.check_stopped()
             if only_this_roblox:
@@ -264,10 +267,10 @@ class RobloxSession(DailyPanel):
             time.sleep(0.5)
 
         self.check_stopped()
-        if only_this_roblox or self.confirmed_roblox:
-            raise RobloxClosed("Roblox's window is gone")
         if roblox_window.find_roblox_window(own) is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
+        if only_this_roblox or self.confirmed_roblox:
+            raise RobloxClosed("Roblox's window is gone")
         target_pid = os.environ.get("XYNCLAIM_ROBLOX_PID")
         if self.roblox_running():
             self.check_stopped()
