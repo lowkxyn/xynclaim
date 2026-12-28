@@ -94,6 +94,7 @@ class DailyPanel(Menus):
                 raise UnsafeGameState("Daily panel became unreadable before Claim; refusing input")
             visible_day = streak % 14 + 1
         if visible_day != day:
+            self.day_misread = True
             raise UnsafeGameState("Daily streak changed before Claim; refusing input")
 
     def settled_daily_screen(self, screen: np.ndarray) -> np.ndarray:
@@ -102,24 +103,33 @@ class DailyPanel(Menus):
         The panel can be detected while it is still fading in over the loading
         screen, when its button text is unreadable. Unreadable frames are skipped;
         a day is only trusted after three agreeing samples and a minimum dwell.
-        Once a day didn't go with the streak, only pictures that show both count.
+        If the button and the streak ever disagree, also in two different pictures, the count starts
+        again. From then on, also on the slot's second try, only pictures that show both count: a day
+        worked out from a misread streak could pass for proof that an earlier claim landed.
         """
-        misread = False
+        days: set[int] = set()
+        streaks: set[int] = set()
 
         def readable_day(frame: np.ndarray) -> int | None:
-            nonlocal misread
-            # The panel can be detected while still fading in, with unreadable text.
-            try:
-                day = self.detect_claim_day(frame)
-            except UnsafeGameState:
+            nonlocal day
+            button, streak = self.read_claim_button(frame), self.read_streak(frame)
+            if button is not None and not 1 <= button <= 14:
                 return None
-            streak = self.read_streak(frame)
-            if streak is None:
-                return None if misread else day
-            if not self.follows(streak, day):
-                misread = True
+            if button is not None:
+                days.add(button)
+            if streak is not None:
+                streaks.add(streak)
+            if not all(self.follows(seen, offered) for seen in streaks for offered in days):
+                self.day_misread = True
+                days.clear()
+                streaks.clear()
+                day = None
                 return None
-            return day
+            if self.day_misread:
+                return None if streak is None else button
+            if button is None and streak is not None:
+                return streak % 14 + 1
+            return button
 
         day = readable_day(screen)
         stable_samples = 1 if day is not None else 0
@@ -217,6 +227,7 @@ class DailyPanel(Menus):
             if offer is None:
                 offer = Offer(slot, day, streak)
             elif self.has_landed(offer, before):  # the first picture counts, also after a click that was left out
+                self.day_misread = True
                 raise UnsafeGameState("Daily streak changed before Claim; refusing input")
             self.check_streak(streak, day)
             clicked = self.first_claim_click(offer, give_up_at)
@@ -264,6 +275,7 @@ class DailyPanel(Menus):
     def check_streak(self, streak: int | None, day: int) -> None:
         """One of the two was misread, so nothing may be claimed, even if a later picture can't be read."""
         if streak is not None and not self.follows(streak, day):
+            self.day_misread = True
             raise UnsafeGameState(f"Streak {streak} doesn't go with Day {day}; refusing input")
 
     def still_offered(self, offer: Offer, screen: np.ndarray, first_click: bool = False) -> bool:

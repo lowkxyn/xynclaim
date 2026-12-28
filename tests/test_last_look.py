@@ -1,6 +1,7 @@
 """The game changes in the last moment before a click or a key, with the mouse left alone or not."""
 import ast
 import ctypes
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -158,7 +159,7 @@ def test_a_streak_that_once_did_not_fit_the_day_stops_the_claim(rig, wrong_pictu
     with pytest.raises(errors.UnsafeGameState, match="doesn't go with Day 4"):
         runner.claim()
 
-    assert windows.pressed == [] and pending() is None
+    assert windows.pressed == [] and pending() is None and runner.day_misread
     assert runner.mark_pending_claim.call_count == wrong_picture - 1
 
 
@@ -175,6 +176,95 @@ def test_a_misread_day_is_read_again_on_the_open_panel(rig, then, day):
     else:
         assert runner.detect_claim_day(runner.settled_daily_screen(runner.frame())) == day
     assert windows.pressed == []
+
+
+@pytest.fixture
+def misread_run(play, tmp_path, monkeypatch):
+    """A whole run on a slot where Day 4 is there to claim, with a click on Day 4 from yesterday that was
+    never seen to land. Each reading is what the button and the streak say; the last one stays."""
+    monkeypatch.setattr(DailyPanel, "says_claimed", lambda *_: False)  # the pretend game doesn't draw its button
+
+    def start(readings, streak=3, **options):
+        def setup(game, _runner):
+            real, seen = game.labels, []
+
+            def labels():
+                if game.screen != "daily" or game.claims:
+                    return real()
+                seen.append(1)
+                button, shown = readings[min(len(seen), len(readings)) - 1]
+                return [(960, 738, f"Claim Day {button}")] * bool(button) + [(490, 740, f"Streak {shown} / 14")] * bool(shown)
+
+            game.labels = labels
+
+        note = {"day": streak + 1, "started_utc": "2026-12-24T00:31:00+00:00"}
+        game, report = play({1: Slot(streak=streak)}, setup, saved={"1": {"pending_claim": note}}, **options)
+        saved = json.loads((tmp_path / "claim_state.json").read_text(encoding="utf-8")).get("1", {})
+        return game, report, saved
+    return start
+
+
+@pytest.mark.parametrize("readings", [
+    [(4, 4), (None, 4)],
+    [(4, None), (None, 4)],  # the two are never in one picture
+    [(4, 3), (4, 3), (None, 4)],
+    [(None, 4), (None, 4), (4, None), (None, 4)],
+    [(4, 4), (None, 4), (4, 4), (4, None), (None, 4)],
+])
+@pytest.mark.parametrize("options", [{}, {"max_claim_day": 4}])
+def test_a_misread_streak_is_no_proof_that_a_claim_landed(misread_run, readings, options):
+    game, report, saved = misread_run(readings, **options)
+
+    assert game.claims == [] and report.slots[0].status == "failed"
+    assert saved.keys() == {"pending_claim"} and saved["pending_claim"]["day"] == 4
+
+
+@pytest.mark.parametrize("settled", [3, 4, 5])
+def test_a_streak_that_is_misread_after_the_day_was_known_claims_nothing(misread_run, settled):
+    game, _report, saved = misread_run([(4, 3)] * settled + [(None, 4)])
+
+    assert game.claims == [] and "claimed_day" not in saved
+
+
+@pytest.mark.parametrize("readings", [
+    [(4, 4), (4, 3)],
+    [(9, 3), (None, 3), (4, None), (4, 3)],
+    [(4, 4), (None, 4), (4, 3)],
+])
+def test_a_day_is_claimed_once_both_can_be_read_again(misread_run, readings):
+    game, _report, saved = misread_run(readings)
+
+    assert game.claims == [(1, 4)] and saved["claimed_day"] == 4 and saved["verification"] == "ocr"
+
+
+@pytest.mark.parametrize("streak", [1, 8])
+def test_a_button_that_can_never_be_read_is_still_claimed(misread_run, streak):
+    game, _report, saved = misread_run([(None, streak)], streak=streak)
+
+    assert game.claims == [(1, streak + 1)] and saved["claimed_day"] == streak + 1
+
+
+def test_the_count_starts_again_after_a_misread_day(rig):
+    runner, _windows, clock = rig
+    runner.frame = lambda: dict(OFFERED, streak=4) if len(runner.pictures) == 2 else OFFERED
+
+    runner.settled_daily_screen(runner.frame())
+
+    assert clock[0] >= 1.4 and runner.day_misread  # misread at 0.6, and then 0.6 seconds from the next picture
+
+
+def test_a_misread_day_in_one_slot_says_nothing_about_the_next(play, monkeypatch):
+    monkeypatch.setattr(DailyPanel, "says_claimed", lambda *_: False)
+
+    def setup(game, runner):
+        real = game.labels
+        game.labels = lambda: (
+            [(960, 738, "Claim Day 4"), (490, 740, "Streak 4 / 14")] if game.screen == "daily" and game.slot == 1
+            else [label for label in real() if game.screen != "daily" or "Claim Day" not in label[2]])
+
+    game, _report = play({1: Slot(streak=3), 2: Slot(streak=1)}, setup)
+
+    assert game.claims == [(2, 2)]
 
 
 @pytest.mark.parametrize("streak, day", [(0, 1), (13, 14), (14, 1), (None, 4)])
@@ -249,6 +339,7 @@ def test_the_first_click_needs_the_offer_it_started_with(rig, changed, mouse_mov
         runner.claim()
 
     assert windows.pressed == [] and pending() is None
+    assert runner.day_misread == (changed["streak"] in {4, 6} and changed["open"])
 
 
 @pytest.mark.parametrize("mouse_moves", [0, 60])

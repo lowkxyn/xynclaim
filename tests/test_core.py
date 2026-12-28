@@ -84,6 +84,7 @@ def bare_runner(**attrs):
         _mouse_was_moved=False,
         _slot_ends_at=None,
         try_again_presses={},
+        day_misread=False,
         not_put_back="",
         paused_since=0.0,
         pause_problem="",
@@ -1485,7 +1486,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
     def test_settled_daily_screen_needs_three_samples_and_minimum_dwell(self):
         runner = bare_runner()
         runner.detector.matches.return_value = (True, 0.9)
-        runner.detect_claim_day = mock.MagicMock(return_value=1)
+        runner.read_claim_button = mock.MagicMock(return_value=1)
         runner.read_streak = mock.MagicMock(return_value=0)
         runner.screenshot = mock.MagicMock(side_effect=["f2", "f3", "f4"])
         clock = [0.0]

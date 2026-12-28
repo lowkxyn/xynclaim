@@ -145,6 +145,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.opens_its_own = False  # Resume opens Roblox itself, so one that's there already isn't the run's
         self.last_slot_failed = False
         self.try_again_presses: dict[int, int] = {}
+        self.day_misread = False  # in this slot the panel's day and streak didn't go together once
         self.not_put_back = ""  # what a pause couldn't put back
         self.game_ready = False  # on DBOG's menu, so the slots can start or go on
         self.opened_roblox = False  # the run opened this Roblox itself, so it may do that again
@@ -233,6 +234,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         try:
             self._slot_ends_at = self.clock() + SLOT_SECONDS
             try:
+                self.day_misread = False
                 result = self.try_twice(slot)
             finally:
                 self._slot_ends_at = None
