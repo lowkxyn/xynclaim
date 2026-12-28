@@ -17,7 +17,10 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from xynclaim import APP_VERSION, claim_state, mouse_keyboard, reports, roblox_window, server_access, vision
-from xynclaim.errors import ClaimRefused, FocusLost, JoinCodeRejected, ResetPassed, RobloxClosed, RunStopped, SlotHeld, SlotUnavailable
+from xynclaim.errors import (
+    ClaimRefused, FocusLost, JoinCodeRejected, ResetPassed, RobloxClosed, RunStopped, SlotHeld, SlotUnavailable, TookTooLong,
+)
+from xynclaim.game_screen import SLOT_SECONDS
 from xynclaim.pausing import Pausing
 from xynclaim.reports import PostClaimNavigationFailed, RunReport, SlotResult
 from xynclaim.roblox_window import RobloxGeometry
@@ -133,9 +136,13 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.paused = False  # standing still, with the PC back to normal
         self.paused_since = 0.0
         self._covered_since: float | None = None  # when a window was first seen over the button to click
-        self._moving_since: float | None = None  # when the mouse was first moved off the button to click
+        self._not_clicked_since: float | None = None  # when clicks started being left out, see click_left_out
+        self._last_left_out = 0.0
+        self._mouse_was_moved = False
+        self._slot_ends_at: float | None = None  # when the slot the run is in has had enough time
         self.pause_problem = ""  # why Resume didn't work
         self.confirmed_roblox: int | None = None  # the only process Resume may go on with
+        self.opens_its_own = False  # Resume opens Roblox itself, so one that's there already isn't the run's
         self.last_slot_failed = False
         self.try_again_presses: dict[int, int] = {}
         self.not_put_back = ""  # what a pause couldn't put back
@@ -150,7 +157,7 @@ class DBOGRunner(Pausing, SlotClaimer):
         self.game_ready = self.last_slot_failed = False
         self.try_again_presses = {}
         roblox_window.ensure_default_desktop()
-        self._covered_since = self._moving_since = None
+        self._covered_since = self._not_clicked_since = self._slot_ends_at = None
         self.started, self.started_utc = self.clock(), datetime.now(timezone.utc)
         self.resets_at = next_daily_reset()
         try:
@@ -224,7 +231,11 @@ class DBOGRunner(Pausing, SlotClaimer):
             self.record_result(SlotResult(slot, status, day, seconds, detail=detail))
 
         try:
-            result = self.try_twice(slot)
+            self._slot_ends_at = self.clock() + SLOT_SECONDS
+            try:
+                result = self.try_twice(slot)
+            finally:
+                self._slot_ends_at = None
         except (RunStopped, ResetPassed):
             raise
         except PostClaimNavigationFailed as error:
@@ -299,7 +310,9 @@ class DBOGRunner(Pausing, SlotClaimer):
         """
         try:
             return self.finish_slot(slot)
-        except (SlotUnavailable, SlotHeld, ClaimRefused, PostClaimNavigationFailed, FocusLost, RobloxClosed):
+        except (
+            SlotUnavailable, SlotHeld, ClaimRefused, PostClaimNavigationFailed, FocusLost, RobloxClosed, TookTooLong,
+        ):
             raise  # trying again wouldn't change these
         except (RuntimeError, TimeoutError) as error:
             detail = f"{type(error).__name__}: {error}" + self.picture_of_failure(f"slot_{slot}_first_try")

@@ -224,7 +224,7 @@ def test_a_roblox_that_is_swapped_right_after_the_answer_is_not_used(play):
     )
 
     went_perfectly(game, report)
-    assert not input_sent(game, 310, 700)
+    assert not input_sent(game, 310, 600)
     assert len(moments(game, "This isn't the Roblox the run was using")) == 2
 
 
@@ -248,7 +248,7 @@ def test_another_roblox_that_opens_while_the_window_settles_is_not_used(play, ow
                         at_pause(*before, (500, swap_while_settling), (600, resume), (700, resume)), game=ALREADY_OPEN)
 
     went_perfectly(game, report)
-    assert not input_sent(game, 520, 700)
+    assert not input_sent(game, 520, 600)
     assert len(moments(game, "This isn't the Roblox the run was using")) == (1 if own else 2)
 
 

@@ -134,7 +134,7 @@ def test_click_claim_button_returns_the_first_receipt_frame_when_streak_advances
 
     validate_source.assert_called_once_with("before")
     runner.mark_pending_claim.assert_called_once_with(1, 5)
-    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
+    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, mock.ANY, before_button_send=mock.ANY)
     runner.read_claim_button.assert_not_called()
     assert runner.screenshot.call_count == 3
 
@@ -149,4 +149,4 @@ def test_click_claim_button_accepts_streak_wrap_and_unreadable_initial_streak(fa
     day = 5 if before_streak is None else before_streak % 14 + 1
 
     assert runner.click_claim_button(1, day) == "receipt"
-    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
+    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, mock.ANY, before_button_send=mock.ANY)

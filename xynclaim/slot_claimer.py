@@ -78,13 +78,16 @@ class SlotClaimer(DailyPanel, SlotPlan):
         try:
             self.open_private_slot(visit.slot)
         except JoinCodeRejected:
-            if not self.allow_public_fallback:
+            if not self.may_use_public_server():
                 raise
             self.open_public_fallback()
             visit.server_route = "public_fallback"
 
     def read_and_save_receipt(self, result: SlotResult, screen: np.ndarray) -> None:
-        """Find out what the claim gave, and keep a picture of the popup."""
+        """Find out what the claim gave, and keep a picture of the popup.
+
+        In a friend's server there's no picture, because DBOG's messages can show the friend's code.
+        """
         slot, day, reward = result.slot, result.day, result.reward
         read_rewards = None
         global_locked, _ = self.detector.matches(screen, "global_reward_locked")
@@ -108,27 +111,31 @@ class SlotClaimer(DailyPanel, SlotPlan):
             claim_state.update_claim_state(
                 slot, day, verification=result.verification, received_reward=result.received_reward
             )
-        receipt = self.save_receipt_region(self.hide_shared_code(screen), slot).name
-        result.receipt_image = receipt
+        if self.access_mode == "shared":
+            saved = "no receipt picture, because the shared code can be on it"
+        else:
+            result.receipt_image = self.save_receipt_region(screen, slot).name
+            saved = f"receipt saved as {result.receipt_image}"
         if result.status == "claimed_global_locked":
             self.log(
                 f"Slot {slot}: GLOBAL REWARD LOCKED — received {result.received_reward} "
-                f"instead of expected {reward}; receipt saved as {receipt}"
+                f"instead of expected {reward}; {saved}"
             )
         elif read_rewards:
             self.log(
                 f"Slot {slot}: Day {day} claimed — received {result.received_reward} "
-                f"(expected {reward}); receipt saved as {receipt}"
+                f"(expected {reward}); {saved}"
             )
         else:
             self.log(
                 f"Slot {slot}: Day {day} panel accepted — expected {reward}; "
-                f"receipt saved as {receipt}; reward remains unverified"
+                f"{saved}; reward remains unverified"
             )
-            result.detail = (
-                "Claim accepted. The receipt image was captured locally, but the "
-                "actual reward wasn't machine-verified."
-            )
+            if result.receipt_image:
+                result.detail = (
+                    "Claim accepted. The receipt image was captured locally, but the "
+                    "actual reward wasn't machine-verified."
+                )
 
     def return_after_recorded_result(self, result: SlotResult) -> SlotResult:
         try:

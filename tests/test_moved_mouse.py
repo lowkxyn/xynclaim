@@ -45,11 +45,12 @@ def test_generate_is_never_pressed_when_the_window_moves_during_the_last_look_at
     def setup(game, runner):
         look = runner.check_code_field
 
-        def look_while_the_window_moves(typed):
-            look(typed)
+        def look_while_the_window_moves(screen, typed):
+            fits = look(screen, typed)
             runner.check_code_field = look
             x, y, width, height = game.windows[ROBLOX]
             game.windows[ROBLOX] = (x, y + 71, width, height)  # where Join was is Generate now
+            return fits
 
         runner.check_code_field = look_while_the_window_moves
 
@@ -137,10 +138,10 @@ def test_a_code_field_that_is_gone_is_not_emptied(play):
     def setup(game, runner):
         look = runner.check_code_field
 
-        def panel_closes(typed):
+        def panel_closes(_screen, typed):
             runner.check_code_field = look
             game.show("world")
-            look(typed)
+            return look(game.grab(), typed)
 
         runner.check_code_field = panel_closes
 

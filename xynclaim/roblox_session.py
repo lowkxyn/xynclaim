@@ -14,7 +14,7 @@ from xynclaim.daily_panel import DailyPanel
 from xynclaim.errors import FocusLost, JoinCodeRejected, RobloxBox, RobloxClosed
 from xynclaim.menus import MAIN_MENU_TIMEOUT
 from xynclaim.pc_settings import GRAPHICS_BARS
-from xynclaim.roblox_box import RECONNECT_BUTTON
+from xynclaim.roblox_box import RECONNECT_BUTTON, roblox_box
 from xynclaim.roblox_window import GAME_URI, SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 LAUNCH_TIMEOUT = 180.0  # Roblox may have to update itself first
@@ -253,6 +253,8 @@ class RobloxSession(DailyPanel):
         while self.clock() < deadline:
             self.check_stopped()
             geometry = roblox_window.find_roblox_window(own)
+            if geometry is not None and self.opens_its_own:
+                break
             if geometry is not None:
                 self.log("Roblox is already running — attaching to it")
                 self.attach_roblox_process(geometry)
@@ -267,6 +269,8 @@ class RobloxSession(DailyPanel):
             time.sleep(0.5)
 
         self.check_stopped()
+        if self.opens_its_own and roblox_window.find_roblox_window() is not None:
+            raise RobloxClosed("Another Roblox was opened meanwhile")
         if roblox_window.find_roblox_window(own) is not None:
             raise FocusLost("A usable Roblox window could not be focused; leaving it open")
         if only_this_roblox or self.confirmed_roblox:
@@ -305,6 +309,9 @@ class RobloxSession(DailyPanel):
             geometry = roblox_window.find_roblox_window()
             if geometry is not None:
                 self.attach_roblox_process(geometry)
+                if self.opens_its_own:
+                    # From here on only this one, like after a yes.
+                    self.confirmed_roblox, self.opens_its_own = self.roblox_pid, False
                 if roblox_window.focus_roblox(geometry.hwnd):
                     return False
             time.sleep(0.25)
@@ -327,7 +334,8 @@ class RobloxSession(DailyPanel):
             if reconnected:
                 self.wait_for_services()
             # Roblox swallows the first synthetic click after it is focused by hand.
-            while not self.click(960, 300) and self.shows(self.screenshot(), "main_menu", "slot_select"):
+            on_a_menu = self.showing("main_menu", "slot_select")
+            while not self.click(960, 300, on_a_menu) and on_a_menu(self.screenshot()):
                 pass
             time.sleep(0.5)
         else:
@@ -365,7 +373,7 @@ class RobloxSession(DailyPanel):
                 try:
                     self.join_private_server()
                 except JoinCodeRejected:
-                    if not self.allow_public_fallback:
+                    if not self.may_use_public_server():
                         raise
                     self.open_public_fallback()
                 self.find_daily_panel()
@@ -395,7 +403,9 @@ class RobloxSession(DailyPanel):
                 if not box.can_reconnect or self.clock() >= deadline:
                     raise
                 self.log(f"{box}. Pressing Reconnect")
-            reconnected = self.click(*RECONNECT_BUTTON) or reconnected
+            reconnected = self.click(
+                *RECONNECT_BUTTON, lambda screen: roblox_box(screen).can_reconnect, on_roblox_box=True
+            ) or reconnected
             time.sleep(5.0)
 
     def lower_graphics_in_game(self) -> None:

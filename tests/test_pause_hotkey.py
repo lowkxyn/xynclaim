@@ -139,7 +139,7 @@ def click_input(make_guard):
     ), mock.patch.object(roblox_window, "client_geometry", return_value=direct.geometry), mock.patch.object(
         time, "sleep"
     ):
-        direct.click(500, 400, make_guard(direct))
+        direct.click(500, 400, make_guard(direct), lambda: True)
     return direct
 
 
@@ -161,7 +161,7 @@ def test_nothing_is_pressed_when_another_window_comes_up_between_aiming_and_pres
         roblox_window, "process_name_at_screen_point", return_value="RobloxPlayerBeta.exe"
     ), mock.patch.object(time, "sleep"):
         windll.user32 = user32
-        assert runner.click(500, 400) is False
+        assert runner.click(500, 400, mock.Mock()) is False
 
     runner.input._send_mouse_events.assert_not_called()
 

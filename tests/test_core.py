@@ -59,6 +59,7 @@ def bare_runner(**attrs):
         sequence_align_targets={},
         claimed_days_today={},
         confirmed_roblox=None,
+        opens_its_own=False,
         sync_day_one_seen=set(),
         _window_restore=None,
         _shared_code_may_be_visible=False,
@@ -78,6 +79,10 @@ def bare_runner(**attrs):
         pause_event=threading.Event(),
         paused=False,
         _covered_since=None,
+        _not_clicked_since=None,
+        _last_left_out=0.0,
+        _mouse_was_moved=False,
+        _slot_ends_at=None,
         try_again_presses={},
         not_put_back="",
         paused_since=0.0,
@@ -410,9 +415,9 @@ class PersistenceTests(unittest.TestCase):
 def give_code_field(test, runner):
     """A code field that shows every letter typed in it. Waiting for DBOG's answer takes no time."""
     shown = []
-    runner.empty_field = mock.MagicMock(side_effect=lambda: shown.clear() or True)
+    runner.empty_field = mock.MagicMock(side_effect=lambda _look: shown.clear() or True)
     runner.type_letter = mock.MagicMock(
-        side_effect=lambda _letter: shown.append((20 * len(shown), 20 * len(shown) + 12)) or True
+        side_effect=lambda _letter, _look: shown.append((20 * len(shown), 20 * len(shown) + 12)) or True
     )
     runner.point_at = mock.MagicMock(return_value=True)
     runner.clock = mock.MagicMock(side_effect=itertools.count(step=5.0))
@@ -431,14 +436,14 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
     def _rejected(self, **runner_attrs):
         runner = bare_runner(**runner_attrs)
-        runner.wait_for = mock.MagicMock()
+        runner.wait_for = mock.MagicMock(return_value=("screen", 0.9))
         runner.open_slot_select = mock.MagicMock()
         runner.click_transition = mock.MagicMock()
         runner.click = mock.MagicMock()
         runner.roblox_in_front = mock.MagicMock(return_value=True)
         runner.input = mock.MagicMock()
         runner.detector = mock.MagicMock()
-        runner.detector.matches.return_value = (False, 0.0)
+        runner.detector.matches.return_value = (True, 0.9)
         runner.tap = mock.MagicMock()
         runner.wait_until_gone = mock.MagicMock(side_effect=TimeoutError("no confirmation"))
         runner.screenshot = mock.MagicMock(return_value="screen")
@@ -496,8 +501,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
 
         runner.clear_visible_shared_code()
 
-        runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD)
-        runner.empty_field.assert_called_once_with()
+        runner.click.assert_called_once_with(*menus.PRIVATE_CODE_FIELD, mock.ANY)
+        runner.empty_field.assert_called_once_with(mock.ANY)
         self.assertFalse(runner._shared_code_may_be_visible)
 
     def test_owner_mode_rejection_message_differs_from_shared_mode(self):
@@ -522,10 +527,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
         with mock.patch.object(
             roblox_window, "process_name_at_screen_point", return_value="MorisMacroMaker.exe"
         ), mock.patch.object(time, "sleep"):
-            self.assertFalse(runner.click(1520, 625))  # it may go away by itself
+            self.assertFalse(runner.click(1520, 625, mock.Mock()))  # it may go away by itself
             runner._covered_since -= 11
             with self.assertRaises(errors.FocusLost) as context:
-                runner.click(1520, 625)
+                runner.click(1520, 625, mock.Mock())
 
         self.assertIn("MorisMacroMaker.exe is over a button in Roblox", str(context.exception))
         runner.input.click.assert_not_called()
@@ -539,10 +544,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
         with mock.patch.object(
             roblox_window, "process_name_at_screen_point", return_value="RobloxPlayerBeta.exe"
         ) as process_at_point:
-            runner.click(1420, 625)
+            runner.click(1420, 625, mock.Mock())
 
         process_at_point.assert_called_once_with(1430, 645)
-        runner.input.click.assert_called_once_with(1420, 625, mock.ANY, None)
+        runner.input.click.assert_called_once_with(1420, 625, mock.ANY, mock.ANY, None)
         runner.stop_event.set()
         with self.assertRaises(errors.RunStopped):
             runner.input.click.call_args.args[2]()
@@ -574,10 +579,10 @@ class JoinCodeRejectionTests(unittest.TestCase):
         runner.wait_for.assert_not_called()
         self.assertEqual(
             runner.click.call_args_list,
-            [mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON, before_button_send=mock.ANY)],
+            [mock.call(*menus.PRIVATE_CODE_FIELD, mock.ANY), mock.call(*menus.PRIVATE_JOIN_BUTTON, mock.ANY)],
         )
         self.assertEqual(typed(runner), "FriendCode")
-        runner.empty_field.assert_called_once_with()
+        runner.empty_field.assert_called_once_with(mock.ANY)
         runner.tap.assert_not_called()
         self.assertEqual(
             runner.wait_until_gone.call_args_list, [mock.call("private_panel", 1.0)]
@@ -619,7 +624,8 @@ class JoinCodeRejectionTests(unittest.TestCase):
     def test_shared_rejection_clears_the_field_without_leaking_the_code(self):
         secret = "TOPSECRET"
         logged: list[str] = []
-        runner = bare_runner(access_mode="shared", server_code=secret, log=logged.append)
+        geometry = roblox_window.RobloxGeometry(123, 0, 0, 1920, 1080)
+        runner = bare_runner(access_mode="shared", server_code=secret, log=logged.append, geometry=geometry)
         runner.screenshot = mock.MagicMock(return_value="screen")
         runner.detector.matches.return_value = (True, 0.9)
         runner.click_transition = mock.MagicMock()
@@ -639,7 +645,7 @@ class JoinCodeRejectionTests(unittest.TestCase):
         self.assertEqual(typed(runner), secret)
         self.assertEqual(runner.empty_field.call_count, 2)
         runner.tap.assert_not_called()
-        field, join = mock.call(*menus.PRIVATE_CODE_FIELD), mock.call(*menus.PRIVATE_JOIN_BUTTON, before_button_send=mock.ANY)
+        field, join = mock.call(*menus.PRIVATE_CODE_FIELD, mock.ANY), mock.call(*menus.PRIVATE_JOIN_BUTTON, mock.ANY)
         self.assertEqual(runner.click.call_args_list, [field, join, join, field])
         self.assertFalse(runner._shared_code_may_be_visible)
 
@@ -1004,7 +1010,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.open_slot_select()
 
-        runner.click.assert_called_once_with(*menus.PLAY_BUTTON)
+        runner.click.assert_called_once_with(*menus.PLAY_BUTTON, mock.ANY)
         runner.wait_for.assert_called_once_with("slot_select", mock.ANY)
 
     def test_title_screen_gets_a_click_while_waiting_for_the_main_menu(self):
@@ -1023,7 +1029,7 @@ class SafeNavigationTests(unittest.TestCase):
         ):
             runner.wait_for_main_menu(5.0)
 
-        runner.click.assert_called_once_with(960, 540)
+        runner.click.assert_called_once_with(960, 540, mock.ANY)
 
     def test_title_click_waits_while_roblox_is_not_in_front(self):
         runner = bare_runner()
@@ -1089,7 +1095,7 @@ class SafeNavigationTests(unittest.TestCase):
 
         runner.click_until_gone(*menus.DAILY_BACK_BUTTON, "daily_rewards", 5.0)
 
-        runner.click.assert_called_once_with(*menus.DAILY_BACK_BUTTON)
+        runner.click.assert_called_once_with(*menus.DAILY_BACK_BUTTON, mock.ANY)
 
     def test_pending_callback_runs_only_after_fresh_source_guard(self):
         events: list[str] = []
@@ -1113,7 +1119,7 @@ class SafeNavigationTests(unittest.TestCase):
             self.assertEqual(runner.click_claim_button(1, 5, lambda frame: events.append("validated")), "daily")
         self.assertEqual(events, ["panel", "validated", "pending", "click"])
         runner.mark_pending_claim.assert_called_once_with(1, 5)
-        runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
+        runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, mock.ANY, before_button_send=mock.ANY)
 
     def test_no_pending_marker_or_claim_when_daily_source_disappeared(self):
         runner = bare_runner()
@@ -1198,12 +1204,12 @@ class DirectInputClickTests(unittest.TestCase):
         ), mock.patch.object(pydirectinput, "click") as legacy_click, mock.patch(
             "time.sleep"
         ):
-            direct_input.click(960, 540, focus_guard)
+            direct_input.click(960, 540, focus_guard, lambda: True)
 
         direct_input.user32.SetCursorPos.assert_called_once_with(-960, 540)
         self.assertEqual(direct_input.user32.SendInput.call_count, 5)
         legacy_click.assert_not_called()
-        self.assertEqual(focus_guard.call_count, 2)  # before moving the mouse, and right before the press
+        self.assertEqual(focus_guard.call_count, 3)  # before moving the mouse, before the look, and right before the press
 
     def test_click_rejects_partial_sendinput(self):
         geometry = roblox_window.RobloxGeometry(hwnd=123, left=0, top=0, width=1920, height=1080)
@@ -1223,7 +1229,7 @@ class DirectInputClickTests(unittest.TestCase):
         ), mock.patch("time.sleep"), self.assertRaisesRegex(
             RuntimeError, "accepted only 1/3"
         ):
-            direct_input.click(960, 540, mock.MagicMock())
+            direct_input.click(960, 540, mock.MagicMock(), lambda: True)
 
 
 class DisplayCleanupHelperTests(unittest.TestCase):
@@ -1474,7 +1480,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         with self.assertRaises(errors.UnsafeGameState):
             runner.click_transition(960, 970, "slot_select", 1.0, "main_menu")
 
-        runner.click.assert_called_once_with(960, 970)
+        runner.click.assert_called_once_with(960, 970, mock.ANY)
 
     def test_settled_daily_screen_needs_three_samples_and_minimum_dwell(self):
         runner = bare_runner()

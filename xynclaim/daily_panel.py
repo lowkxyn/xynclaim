@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -30,6 +31,17 @@ DAILY_GRACE_SECONDS = 10.0
 SLOW_PANEL_SECONDS = 20.0  # for a slot that should still have a daily today
 DAILY_SETTLE_STABLE_SAMPLES = 3
 DAILY_SETTLE_MIN_DWELL = 0.6
+ANSWER_SECONDS = 5.0  # how long DBOG may take to show that it got a claim
+
+
+@dataclass
+class Offer:
+    """What the panel offered before the click, to tell a claim that landed from one that didn't."""
+
+    slot: int
+    day: int
+    streak: int | None
+    landed: np.ndarray | None = None  # the first picture with the new streak
 
 
 class DailyPanel(Menus):
@@ -47,6 +59,12 @@ class DailyPanel(Menus):
         top, bottom, left, right = CLAIM_BUTTON_TEXT_REGION
         lines = ocr.ocr_lines(screen[top:bottom, left:right, :3]) or []
         return ocr.parse_claim_day(lines)
+
+    @staticmethod
+    def says_claimed(screen: np.ndarray) -> bool:
+        """Whether the button is off. The cursor lies on the word then, so it's told by the background:
+        20 to 25 once claimed, 33 to 36 before, and 43 or more with the cursor on it."""
+        return min(np.median(screen[722:756, left:right, :3]) for left, right in ((852, 880), (1040, 1062))) < 29
 
     @staticmethod
     def detect_claim_day(screen: np.ndarray) -> int:
@@ -168,6 +186,7 @@ class DailyPanel(Menus):
         never clicked twice. "Try Again" is pressed a few times. It's the same button in the
         same place, far from the one that costs Robux.
         """
+        offer = None
         clicked = False
         while not clicked:
             before = self.screenshot()
@@ -178,79 +197,119 @@ class DailyPanel(Menus):
                 )
             if validate_source is not None:
                 validate_source(before)
-            start_streak = self.read_streak(before)
-            expected = day if start_streak is None else start_streak + 1
-            clicked = self.first_claim_click(slot, day)
+            if offer is None:
+                offer = Offer(slot, day, self.read_streak(before))
+            elif self.has_landed(offer, before):  # the first picture counts, also after a click that was left out
+                raise UnsafeGameState("Daily streak changed before Claim; refusing input")
+            clicked = self.first_claim_click(offer)
         clicked_again = False
         while True:
-            screen = self.wait_for_streak(expected)
-            if screen is not None:
-                return screen
-            if self.offers_try_again():
-                pressed = self.try_again_presses.get(slot, 0)
-                if pressed == len(TRY_AGAIN_WAITS):
+            self.wait_for_streak(offer)
+            if offer.landed is None and self.offers_try_again(offer):
+                tries = self.try_again_presses.get(slot, 0)
+                if tries == len(TRY_AGAIN_WAITS):
                     claim_state.mark_claim_refused(slot)
                     raise ClaimRefused(
                         f"DBOG refused Day {day} {len(TRY_AGAIN_WAITS) + 1} times (\"Try Again\"). "
                         "It's still there to claim, so run this slot again later", day
                     )
-                self.press_try_again(slot, TRY_AGAIN_WAITS[pressed])
-            elif not clicked_again and self.click_claim_again(slot, day):
+                self.press_try_again(offer, TRY_AGAIN_WAITS[tries])
+                # Counted for the whole run, because the slot may have to start over in between. It also counts
+                # if the words were gone again and nothing was pressed, or that could go on forever.
+                self.try_again_presses[slot] = tries + 1
+            elif offer.landed is None and not clicked_again and self.click_claim_again(offer):
                 clicked_again = True
+            elif offer.landed is not None:
+                return offer.landed
             else:
                 raise UnsafeGameState(
                     f"Slot {slot}: the streak counter never advanced after clicking Claim Day {day}"
                 )
 
-    def wait_for_streak(self, expected: int) -> np.ndarray | None:
-        """The first picture with the new streak, or None if DBOG refused or nothing happened."""
-        deadline = self.clock() + 5.0
+    def has_landed(self, offer: Offer, screen: np.ndarray) -> bool:
+        """Whether the streak went up. The first picture of that is kept, because it has the reward on it."""
+        streak = self.read_streak(screen)
+        expected = offer.day if offer.streak is None else offer.streak + 1
+        if streak is None or streak not in {expected, expected % 14}:
+            return False
+        if offer.landed is None:
+            offer.landed = screen
+        return True
+
+    def still_offered(self, offer: Offer, screen: np.ndarray, hidden_text_is_fine: bool = False) -> bool:
+        """Whether the panel is open and still offers this day, with the streak it had."""
+        if not self.shows(screen, "daily_rewards") or self.has_landed(offer, screen):
+            return False
+        streak = self.read_streak(screen)
+        if None not in (streak, offer.streak) and streak != offer.streak:
+            return False
+        day = self.read_claim_button(screen)
+        if day is not None:
+            return day == offer.day
+        # The cursor on the button highlights it and can make its text unreadable.
+        return (
+            hidden_text_is_fine and streak is not None and streak % 14 + 1 == offer.day
+            and not self.says_claimed(screen)
+        )
+
+    def wait_for_streak(self, offer: Offer) -> None:
+        """Until the claim has landed, DBOG refused it, or nothing happened for a while."""
+        deadline = self.clock() + ANSWER_SECONDS
         while self.clock() < deadline:
             time.sleep(0.25)
             screen = self.screenshot()
-            streak = self.read_streak(screen)
-            if streak is not None and streak in {expected, expected % 14}:
-                return screen
-            if self.shows(screen, "try_again"):
-                return None
-        return None
+            if self.has_landed(offer, screen) or self.says_try_again(offer, screen):
+                return
 
-    def offers_try_again(self) -> bool:
+    def says_try_again(self, offer: Offer, screen: np.ndarray) -> bool:
+        return self.shows(screen, "try_again") and self.shows(screen, "daily_rewards") and not self.has_landed(offer, screen)
+
+    def offers_try_again(self, offer: Offer) -> bool:
         """Whether the button says Try Again. The words are only known with the cursor on them."""
         for _ in range(3):  # a mouse that's being moved can leave the button before the picture
             while not self.point_at(*CLAIM_BUTTON):
                 self.screenshot()
             time.sleep(0.2)
-            if self.shows(self.screenshot(), "try_again"):
+            screen = self.screenshot()
+            if self.has_landed(offer, screen):
+                return False
+            if self.says_try_again(offer, screen):
                 return True
         return False
 
-    def press_try_again(self, slot: int, wait: float) -> None:
-        self.log(f"Slot {slot}: DBOG refused the claim, so pressing Try Again in {wait:.0f} seconds")
+    def press_try_again(self, offer: Offer, wait: float) -> None:
+        self.log(f"Slot {offer.slot}: DBOG refused the claim, so pressing Try Again in {wait:.0f} seconds")
         press_at = self.clock() + wait
         while self.clock() < press_at:
             self.check_stopped()
             time.sleep(0.25)
         # Look again each time: only ever press what says Try Again.
-        while self.offers_try_again():
-            if self.click(*CLAIM_BUTTON):
-                # Counted for the whole run: the slot may have to start over in between.
-                self.try_again_presses[slot] = self.try_again_presses.get(slot, 0) + 1
+        while self.offers_try_again(offer):
+            if self.click(*CLAIM_BUTTON, lambda screen: self.says_try_again(offer, screen)):
                 time.sleep(1.0)  # or the old words would count as the answer
                 return
 
-    def click_claim_again(self, slot: int, day: int) -> bool:
-        """Click once more if the button still offers this same day. False means it doesn't."""
-        while True:
+    def click_claim_again(self, offer: Offer) -> bool:
+        """Click once more if the button still offers this same day. False means it wasn't clicked."""
+        logged = False
+        give_up_at = self.clock() + ANSWER_SECONDS
+        while self.clock() < give_up_at:
             screen = self.screenshot()
-            # The day can still be read for a moment on a panel that's closing.
-            if not self.shows(screen, "daily_rewards") or self.read_claim_button(screen) != day:
+            if self.has_landed(offer, screen):
                 return False
-            self.log(f"Slot {slot}: Claim Day {day} is still offered — clicking it once more")
-            if self.click(*CLAIM_BUTTON):
-                return True
+            # The day can still be read for a moment on a panel that's closing.
+            if self.still_offered(offer, screen):
+                if not logged:
+                    self.log(f"Slot {offer.slot}: Claim Day {offer.day} is still offered — clicking it once more")
+                    logged = True
+                if self.click(*CLAIM_BUTTON, lambda screen: self.still_offered(offer, screen)):
+                    return True
+                if offer.landed is not None:
+                    return False
+            time.sleep(POLL_INTERVAL)
+        return False
 
-    def first_claim_click(self, slot: int, day: int) -> bool:
+    def first_claim_click(self, offer: Offer) -> bool:
         """Write down that this claim is about to happen, then click. The note goes again if nothing
         was pressed. False means nothing was, like click."""
         button_attempted = False
@@ -259,15 +318,18 @@ class DailyPanel(Menus):
             nonlocal button_attempted
             button_attempted = True
 
-        self.mark_pending_claim(slot, day)
+        self.mark_pending_claim(offer.slot, offer.day)
         try:
-            clicked = self.click(*CLAIM_BUTTON, before_button_send=before_button_send)
+            clicked = self.click(
+                *CLAIM_BUTTON, lambda screen: self.still_offered(offer, screen, hidden_text_is_fine=True),
+                before_button_send=before_button_send,
+            )
         except (Exception, KeyboardInterrupt) as error:
             if not button_attempted or isinstance(error, PressNotSent):
-                claim_state.clear_pending_claim(slot)
+                claim_state.clear_pending_claim(offer.slot)
             raise
         if not clicked:
-            claim_state.clear_pending_claim(slot)
+            claim_state.clear_pending_claim(offer.slot)
         return clicked
 
     def read_receipt_rewards(
@@ -288,25 +350,11 @@ class DailyPanel(Menus):
             if lines is None:
                 return None, screen
             if server_access.contains_secret(" ".join(lines), self.server_code):
-                return None, screen  # hide_shared_code takes care of the picture
+                return None, screen
             rewards = ocr.parse_rewards(lines)
             if rewards:
                 return rewards, screen
         return [], screen
-
-    def hide_shared_code(self, screen: np.ndarray) -> np.ndarray:
-        """The picture for the receipt, or a black one if the shared code is on it or that can't be read."""
-        if not self.server_code:
-            return screen
-        top, bottom, left, right = RECEIPT_REGION
-        try:
-            lines = ocr.ocr_lines(screen[top:bottom, left:right, :3])
-        except Exception:
-            lines = None
-        if lines is not None and not server_access.contains_secret(" ".join(lines), self.server_code):
-            return screen
-        self.log("The receipt picture is left black, because the shared code is on it or that couldn't be checked")
-        return np.zeros_like(screen)
 
     def save_receipt_region(self, screen: np.ndarray, slot: int) -> Path:
         paths.REPORT_DIR.mkdir(parents=True, exist_ok=True)

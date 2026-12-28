@@ -13,7 +13,9 @@ import cv2
 import numpy as np
 
 from xynclaim import paths, reports, roblox_window, server_access
-from xynclaim.errors import FocusLost, LookAgain, PointerMoved, RobloxClosed, RunStopped, UnsafeGameState
+from xynclaim.errors import (
+    FocusLost, LookAgain, PointerMoved, RobloxClosed, RunStopped, ScreenChanged, TookTooLong, UnsafeGameState,
+)
 from xynclaim.reports import MAX_DIAGNOSTICS
 from xynclaim.roblox_box import roblox_box
 from xynclaim.roblox_window import ROBLOX_PROCESS
@@ -32,7 +34,11 @@ IN_APP_SECONDS = 10.0
 IN_APP_PAUSING_SECONDS = 1.5
 # How long another window may be in front before the run stops. Nothing is sent meanwhile.
 COVERED_SECONDS = 10.0  # how long a window may lie over a button before the run stops
-MOVING_SECONDS = 30.0  # how long the mouse may keep being moved off the buttons before it does
+# How long clicks may keep being left out, because the mouse is moved or the game shows something else.
+NOT_CLICKED_SECONDS = 30.0
+ANOTHER_MATTER_SECONDS = 12.0  # a click left out longer ago than this has nothing to do with this one
+# How long one slot may take, with everything that's tried again. Usually it's less than one minute.
+SLOT_SECONDS = 600.0
 AWAY_SECONDS = {
     "another app": 1.5,  # a pop-up can come and go by itself
     "windows": 10.0,  # the taskbar, Alt+Tab and Start are on the way to somewhere
@@ -85,13 +91,23 @@ class GameScreen:
         if not self.roblox_in_front():
             raise LookAgain
 
-    def click(self, x: int, y: int, before_button_send: Callable[[], None] | None = None) -> bool:
-        """Click a point of the game. False means it wasn't clicked, because another window came to the
-        front or the mouse was moved. Take a new picture before trying again: that's where a run waits
-        for Roblox."""
+    def click(
+        self, x: int, y: int, look: Callable[[np.ndarray], bool],
+        before_button_send: Callable[[], None] | None = None, on_roblox_box: bool = False,
+    ) -> bool:
+        """Click a point of the game, if look says the picture taken right before it still fits.
+
+        False means it wasn't clicked: another window came to the front, the mouse was moved, or the game
+        shows something else now. Take a new picture before trying again: that's where a run waits for Roblox.
+        """
+
+        def last_look() -> bool:
+            screen = self.capture.grab()  # screenshot may wait for minutes
+            return (roblox_box(screen) is not None) == on_roblox_box and look(screen)
 
         def click_guard() -> None:
             self.press_guard()
+            self.check_clicks_get_through()
             target_process = roblox_window.process_name_at_screen_point(
                 self.geometry.left + x,
                 self.geometry.top + y,
@@ -101,14 +117,18 @@ class GameScreen:
 
         try:
             click_guard()
-            self.input.click(x, y, click_guard, before_button_send)
-        except PointerMoved:
-            self.wait_for_a_still_mouse()
+            self.input.click(x, y, click_guard, last_look, before_button_send)
+        except (PointerMoved, ScreenChanged) as reason:
+            self.click_left_out(mouse_moved=isinstance(reason, PointerMoved))
             return False
         except LookAgain:
             return False
-        self._covered_since = self._moving_since = None
+        self._covered_since = self._not_clicked_since = None
         return True
+
+    def showing(self, *names: str) -> Callable[[np.ndarray], bool]:
+        """A look for a click that belongs to one of these screens."""
+        return lambda screen: self.shows(screen, *names)
 
     def wait_for_a_clear_spot(self, program: str) -> None:
         """Something lies over the button. A notification goes away by itself, so look again for a while."""
@@ -122,14 +142,29 @@ class GameScreen:
             raise FocusLost("Roblox is showing a sign-in or web page over the game. Finish that and run again")
         raise FocusLost(f"{program or 'Another window'} is over a button in Roblox. Move or close it and run again")
 
-    def wait_for_a_still_mouse(self) -> None:
-        if self._moving_since is None:
-            self._moving_since = self.clock()
+    def click_left_out(self, mouse_moved: bool) -> None:
+        self.check_clicks_get_through()
+        now = self.clock()
+        if self._not_clicked_since is None:
+            self._not_clicked_since = now
+            self._mouse_was_moved = False
+        if mouse_moved and not self._mouse_was_moved:
             self.log("The mouse was moved, so nothing was clicked. Leave it alone for a moment")
-        elif self.clock() - self._moving_since >= MOVING_SECONDS:
-            self._moving_since = None
-            raise FocusLost("The mouse kept being moved, so nothing could be clicked. Leave it alone and run again")
-        time.sleep(0.25)
+            self._mouse_was_moved = True
+        self._last_left_out = now
+        time.sleep(0.25 if mouse_moved else POLL_INTERVAL)
+
+    def check_clicks_get_through(self) -> None:
+        if self._not_clicked_since is None:
+            return
+        now = self.clock()
+        if now - self._last_left_out > ANOTHER_MATTER_SECONDS:
+            self._not_clicked_since = None
+        elif now - self._not_clicked_since >= NOT_CLICKED_SECONDS:
+            self._not_clicked_since = None
+            if self._mouse_was_moved:
+                raise FocusLost("The mouse kept being moved, so nothing could be clicked. Leave it alone and run again")
+            raise UnsafeGameState("The game kept showing something else right before a click, so nothing was clicked")
 
     def point_at(self, x: int, y: int) -> bool:
         """Put the cursor somewhere in the game without clicking. False means it didn't, like click."""
@@ -151,18 +186,29 @@ class GameScreen:
             return False
         return True
 
-    def empty_field(self) -> bool:
+    def typing_guard(self, look: Callable[[np.ndarray], bool]) -> Callable[[], None]:
+        """Keys go wherever the game is, so each one needs a picture of the text field, like a click."""
+        def guard() -> None:
+            self.press_guard()
+            screen = self.capture.grab()
+            if roblox_box(screen) is not None or not look(screen):
+                raise ScreenChanged
+            self.press_guard()
+
+        return guard
+
+    def empty_field(self, look: Callable[[np.ndarray], bool]) -> bool:
         """Take everything out of the text field that was just clicked. False means it wasn't, like click."""
         try:
-            self.input.empty_field(self.press_guard)
+            self.input.empty_field(self.typing_guard(look))
         except LookAgain:
             return False
         return True
 
-    def type_letter(self, letter: str) -> bool:
+    def type_letter(self, letter: str, look: Callable[[np.ndarray], bool]) -> bool:
         """False means it wasn't typed, like click."""
         try:
-            self.input.type_letter(letter, self.press_guard)
+            self.input.type_letter(letter, self.typing_guard(look))
         except LookAgain:
             return False
         return True
@@ -260,6 +306,8 @@ class GameScreen:
         """What the game shows now. This is where a run waits while another window is in front."""
         while True:
             self.normal_input_guard()
+            if self._slot_ends_at is not None and self.clock() >= self._slot_ends_at:
+                raise TookTooLong(f"This slot took more than {SLOT_SECONDS / 60:.0f} minutes")
             self.check_roblox_is_open()
             geometry = roblox_window.client_geometry(self.geometry.hwnd)
             picture = self.capture.grab()
@@ -287,6 +335,8 @@ class GameScreen:
         redacted[405:605, 1375:1665] = 0  # pre-October 2026 code field
         # October 2026: the private code sits in the left join card, (633, 540).
         redacted[495:590, 380:890] = 0
+        if self.access_mode == "shared":
+            redacted[:215] = 0  # DBOG's messages at the top can name the friend's code
         if not cv2.imwrite(str(path), redacted):
             raise OSError(f"Couldn't save diagnostic image to {path}")
         reports.prune_report_files("diagnostic_*.png", MAX_DIAGNOSTICS)
@@ -367,7 +417,7 @@ class GameScreen:
                     f"Neither {source} nor {target} was visible before click "
                     f"{attempt + 1}; refusing input"
                 )
-            if not self.click(x, y):
+            if not self.click(x, y, self.showing(source)):
                 continue
             attempt += 1
             try:
@@ -381,7 +431,7 @@ class GameScreen:
         """Click something that makes this screen go away. Two tries."""
         attempt = 0
         while self.detector.matches(self.screenshot(), source)[0]:
-            if not self.click(x, y):
+            if not self.click(x, y, self.showing(source)):
                 continue
             attempt += 1
             try:

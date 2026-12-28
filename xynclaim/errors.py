@@ -39,12 +39,20 @@ class PointerMoved(LookAgain):
     """The cursor wasn't on the button any more right before the press."""
 
 
+class ScreenChanged(LookAgain):
+    """The game doesn't show what a click was meant for any more."""
+
+
 class PressNotSent(RuntimeError):
     """Windows didn't take the mouse button part of a click, so nothing was pressed."""
 
 
 class JoinCodeRejected(RuntimeError):
     """DBOG kept the private-network panel open after a join request."""
+
+
+class TookTooLong(RuntimeError):
+    """A slot used up all its time, however often parts of it were tried again."""
 
 
 class SlotUnavailable(RuntimeError):

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from xynclaim import roblox_window
 from xynclaim.errors import FocusLost, JoinCodeRejected, ResetPassed, RobloxBox, RobloxClosed, RunStopped
+from xynclaim.game_screen import SLOT_SECONDS
 from xynclaim.reports import SlotResult, what_went_wrong
 from xynclaim.roblox_session import RobloxSession
 
@@ -81,6 +82,9 @@ class Pausing(RobloxSession):
             self.pause_problem = (
                 "DBOG didn't let the run into the private server. Join any server in Roblox yourself, then press RESUME"
             )
+        except RobloxClosed as error:
+            # If there's another one now, ask about that.
+            self.pause_problem = self.wrong_roblox() or f"Couldn't carry on: {error}. Press RESUME to try again"
         except FocusLost:
             self.pause_problem = "You left Roblox before the run could carry on. Press RESUME to try again"
         except Exception as error:
@@ -94,13 +98,14 @@ class Pausing(RobloxSession):
         Slots belong to an account. A Roblox the run wasn't using may be signed in to another one, and
         going on there would claim that account's dailies.
         """
+        self.opens_its_own = False
         if self.process_running() and roblox_window.find_roblox_window(self.roblox_pid):
             self.confirmed_roblox = self.roblox_pid
             return ""
         another = roblox_window.find_roblox_window()
         if another is None:
             if self.opened_roblox:
-                self.confirmed_roblox = None
+                self.confirmed_roblox, self.opens_its_own = None, True
                 return ""  # open_game opens it again, like it did at the start
             self.confirmed_roblox = WHICHEVER_OPENS_NEXT
             return "Roblox is closed. Open DBOG again on the same account, then press RESUME"
@@ -139,7 +144,9 @@ class Pausing(RobloxSession):
                         raise
             self.log(f"Slot {slot}: you left Roblox, so the run pauses now and does this slot again later")
             self.position -= 1  # it isn't done, so it's the next one again
+            self._slot_ends_at = None
             self.pause()
+            self._slot_ends_at = self.clock() + SLOT_SECONDS
             self.position += 1
 
     # For the window

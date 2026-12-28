@@ -1,10 +1,11 @@
+import itertools
 import threading
 from unittest import mock
 
 import pytest
 
 from xynclaim import engine as claimer
-from xynclaim import claim_state, daily_panel, errors, menus, mouse_keyboard, roblox_window
+from xynclaim import claim_state, daily_panel, errors, game_screen, menus, mouse_keyboard, roblox_window
 from test_core import bare_runner, cursor_goes_where_it_is_sent
 
 
@@ -15,7 +16,7 @@ def test_stopped_normal_input_is_never_dispatched(method, args):
     runner.require_focus = mock.Mock()
 
     with pytest.raises(errors.RunStopped):
-        getattr(runner, method)(*args)
+        getattr(runner, method)(*args, *([mock.Mock()] if method == "click" else []))
 
     getattr(runner.input, method).assert_not_called()
 
@@ -36,7 +37,7 @@ def test_pending_claim_is_cleared_only_when_button_input_is_provably_unsent(engi
     runner.roblox_in_front = mock.Mock(return_value=True)
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
-    def click(_x, _y, _guard, before_button_send=None):
+    def click(_x, _y, _guard, _look, before_button_send=None):
         if ambiguous and before_button_send is not None:
             before_button_send()
         raise errors.FocusLost("input interrupted")
@@ -63,6 +64,7 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
     runner = run_environment()
     controls = direct_input(runner.geometry)
     runner.input = controls
+    runner.capture = mock.Mock()
     runner.require_focus = mock.Mock()
     monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
@@ -76,7 +78,7 @@ def test_stop_during_cursor_setup_prevents_the_button_packet(run_environment, mo
 
     controls.user32.SendInput.side_effect = send
     with pytest.raises(errors.RunStopped):
-        runner.click(*daily_panel.CLAIM_BUTTON)
+        runner.click(*daily_panel.CLAIM_BUTTON, lambda _screen: True)
 
     assert not any(flag & controls.MOUSEEVENTF_LEFTDOWN for flag in flags)
 
@@ -86,7 +88,7 @@ def test_clicks_still_work_after_stop_while_putting_the_pc_back(run_environment,
     runner.stop_event.set()
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
-    assert runner.click(*menus.PRIVATE_CODE_FIELD)
+    assert runner.click(*menus.PRIVATE_CODE_FIELD, lambda _screen: True)
 
     runner.input.click.assert_called_once()
     runner.input.click.call_args.args[2]()
@@ -105,7 +107,7 @@ def test_partial_button_packet_releases_the_button_without_pressing_again(run_en
 
     controls.user32.SendInput.side_effect = send
     with pytest.raises(RuntimeError, match="2/3"):
-        controls.click(*daily_panel.CLAIM_BUTTON, mock.Mock())
+        controls.click(*daily_panel.CLAIM_BUTTON, mock.Mock(), lambda: True)
 
     assert flags[-1] == [controls.MOUSEEVENTF_LEFTUP]
     assert sum(bool(flag & controls.MOUSEEVENTF_LEFTDOWN) for packet in flags for flag in packet) == 1
@@ -130,6 +132,8 @@ def test_real_input_boundary_controls_pending_intent_recovery(
     runner.require_focus = mock.Mock()
     controls = direct_input(runner.geometry)
     runner.input = controls
+    runner.capture = mock.Mock()
+    monkeypatch.setattr(game_screen, "roblox_box", lambda _screen: None)
     monkeypatch.setattr(roblox_window, "client_geometry", mock.Mock(return_value=runner.geometry))
     monkeypatch.setattr(roblox_window, "process_name_at_screen_point", mock.Mock(return_value="RobloxPlayerBeta.exe"))
 
@@ -154,7 +158,7 @@ def test_claim_timeout_preserves_intent_without_a_confirmation_click(engine_file
     runner.wait_for_daily_or_world = mock.Mock(return_value=("daily", "daily"))
     runner.tap = mock.Mock()
     runner.detect_claim_day = mock.Mock(return_value=5)
-    runner.read_claim_button = mock.Mock(side_effect=[5, retry_day])
+    runner.read_claim_button = mock.Mock(side_effect=itertools.chain([5], itertools.repeat(retry_day)))
     runner.read_streak = mock.Mock(return_value=4)
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.side_effect = lambda _frame, name: (name == "daily_rewards", 0.9)
@@ -189,8 +193,8 @@ def test_click_claim_button_does_not_reclick_when_button_reads_claimed(engine_fi
     with pytest.raises(errors.UnsafeGameState, match="never advanced"):
         runner.click_claim_button(1, 5)
 
-    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY)
-    runner.read_claim_button.assert_called_once_with("claimed panel")
+    runner.click.assert_called_once_with(*daily_panel.CLAIM_BUTTON, mock.ANY, before_button_send=mock.ANY)
+    runner.read_claim_button.assert_called_with("claimed panel")
     saved = claim_state.load_claim_state()["1"]
     assert saved["claimed_day"] == 4 and saved["pending_claim"]["day"] == 5
 
@@ -215,8 +219,8 @@ def test_click_claim_button_retries_once_only_while_same_day_is_offered(engine_f
         runner.click_claim_button(1, 5)
 
     assert runner.click.call_args_list == [
-        mock.call(*daily_panel.CLAIM_BUTTON, before_button_send=mock.ANY),
-        mock.call(*daily_panel.CLAIM_BUTTON),
+        mock.call(*daily_panel.CLAIM_BUTTON, mock.ANY, before_button_send=mock.ANY),
+        mock.call(*daily_panel.CLAIM_BUTTON, mock.ANY),
     ]
     runner.read_claim_button.assert_called_once_with("daily")
     assert claim_state.load_claim_state()["1"]["pending_claim"]["day"] == 5
@@ -254,4 +258,4 @@ def test_navigation_still_retries_a_recognized_source():
     runner.wait_until_gone = mock.Mock(side_effect=[TimeoutError("menu stayed visible"), None])
 
     runner.click_until_gone(*menus.TRAVEL_MAIN_MENU, "travel_menu", 1)
-    assert runner.click.call_args_list == [mock.call(*menus.TRAVEL_MAIN_MENU)] * 2
+    assert runner.click.call_args_list == [mock.call(*menus.TRAVEL_MAIN_MENU, mock.ANY)] * 2

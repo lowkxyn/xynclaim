@@ -9,12 +9,13 @@ from typing import Callable
 import pydirectinput
 
 from xynclaim import roblox_window
-from xynclaim.errors import FocusLost, PointerMoved, PressNotSent
+from xynclaim.errors import FocusLost, PointerMoved, PressNotSent, ScreenChanged
 from xynclaim.roblox_window import SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 
 # DBOG looks at the keyboard once per frame, and a key that comes sooner after a click can get lost.
 KEYBOARD_REACHES_FIELD_SECONDS = 0.2
 POINTER_TOLERANCE = 2  # pixels Windows may round the cursor's place by
+PICTURE_SECONDS = 1.5  # how old the picture a click relies on may be
 
 
 class DirectInput:
@@ -139,9 +140,14 @@ class DirectInput:
             )
 
     def click(
-        self, x: int, y: int, focus_guard: Callable[[], None],
+        self, x: int, y: int, focus_guard: Callable[[], None], look: Callable[[], bool],
         before_button_send: Callable[[], None] | None = None,
     ) -> None:
+        """The only place that presses the mouse button.
+
+        look takes a new picture and says whether the game still shows what this click is for. It comes
+        last, so nothing slow can come between it and the press.
+        """
         if self.geometry is None:
             raise FocusLost("Roblox couldn't be focused for input")
         time.sleep(0.1)
@@ -150,11 +156,18 @@ class DirectInput:
         self._aim(x, y)
         focus_guard()
         self._check_window()
+        self._check_pointer(x, y)
+        looked = time.monotonic()
+        if not look():
+            raise ScreenChanged
+        focus_guard()
+        self._check_window()  # a moved window has another button here
         # A paid button is on the same panel as Claim, so where the cursor was sent isn't enough.
         self._check_pointer(x, y)
+        if time.monotonic() - looked >= PICTURE_SECONDS:
+            raise ScreenChanged
         if before_button_send is not None:
             before_button_send()
-            self._check_window()  # that can take a moment, and a moved window has another button here
         try:
             # Windows lets no other input in between these, so the press can't land where the mouse was
             # moved to since. The button itself has no position: monitors left of the main one need that.
