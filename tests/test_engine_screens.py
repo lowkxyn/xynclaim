@@ -167,6 +167,7 @@ def test_first_click_is_still_refused_when_the_source_never_appears():
 def test_daily_settling_gives_up_on_a_vanished_panel(fake_clock):
     runner = bare_runner()
     runner.detect_claim_day = mock.Mock(side_effect=lambda frame: 5 if frame == "daily" else 1)
+    runner.read_streak = mock.Mock(return_value=None)
     runner.screenshot = mock.Mock(return_value="blank")
     runner.detector.matches.side_effect = lambda frame, _anchor: (frame == "daily", 0.9)
 
@@ -177,6 +178,7 @@ def test_daily_settling_gives_up_on_a_vanished_panel(fake_clock):
 def test_daily_settling_never_accepts_an_unstable_timeout(fake_clock):
     runner = bare_runner()
     runner.detect_claim_day = mock.Mock(side_effect=lambda _frame: 1 + runner.detect_claim_day.call_count % 2)
+    runner.read_streak = mock.Mock(return_value=None)
     runner.screenshot = mock.Mock(return_value="daily")
     runner.detector.matches.return_value = (True, 0.9)
 
@@ -208,6 +210,7 @@ def test_settled_daily_screen_skips_unreadable_fade_in_frames(fake_clock):
     runner.detect_claim_day = mock.Mock(side_effect=[
         errors.UnsafeGameState("fading"), errors.UnsafeGameState("fading"), 2, 2, 2, 2,
     ])
+    runner.read_streak = mock.Mock(return_value=1)
     runner.screenshot = mock.Mock(side_effect=["fade2", "readable1", "readable2", "readable3", "settled"])
     runner.click = mock.Mock()
 

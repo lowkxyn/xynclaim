@@ -62,14 +62,11 @@ class DailyPanel(Menus):
 
     @staticmethod
     def says_claimed(screen: np.ndarray) -> bool:
-        """Whether the button is off: grey text on a dark background. The cursor lies on the word then, so
-        it can't be read. What can be pressed has bright yellow-green text (1,200 pixels or more, and at
-        most 50 once claimed). Grey on a light background (43 or more, 20 to 25 once claimed) is the
-        button lighting up."""
+        """Whether the button is off: its text is grey. The cursor lies on the word then, so it can't be
+        read. What can be pressed has bright yellow-green text (1,200 pixels or more, and at most 50 once
+        claimed). The background says nothing: it lights up for a moment after a click."""
         blue, green, red = np.moveaxis(screen[722:756, 850:1070, :3].astype(int), 2, 0)
-        bright = np.count_nonzero((green > 130) & (green - blue > 60) & (red - green < 20))
-        background = min(np.median(screen[722:756, left:right, :3]) for left, right in ((852, 880), (1040, 1062)))
-        return bright < 600 and background < 38
+        return np.count_nonzero((green > 130) & (green - blue > 60) & (red - green < 20)) < 600
 
     @staticmethod
     def detect_claim_day(screen: np.ndarray) -> int:
@@ -105,13 +102,24 @@ class DailyPanel(Menus):
         The panel can be detected while it is still fading in over the loading
         screen, when its button text is unreadable. Unreadable frames are skipped;
         a day is only trusted after three agreeing samples and a minimum dwell.
+        Once a day didn't go with the streak, only pictures that show both count.
         """
+        misread = False
+
         def readable_day(frame: np.ndarray) -> int | None:
+            nonlocal misread
             # The panel can be detected while still fading in, with unreadable text.
             try:
-                return self.detect_claim_day(frame)
+                day = self.detect_claim_day(frame)
             except UnsafeGameState:
                 return None
+            streak = self.read_streak(frame)
+            if streak is None:
+                return None if misread else day
+            if not self.follows(streak, day):
+                misread = True
+                return None
+            return day
 
         day = readable_day(screen)
         stable_samples = 1 if day is not None else 0
@@ -205,10 +213,12 @@ class DailyPanel(Menus):
                 )
             if validate_source is not None:
                 validate_source(before)
+            streak = self.read_streak(before)
             if offer is None:
-                offer = Offer(slot, day, self.read_streak(before))
+                offer = Offer(slot, day, streak)
             elif self.has_landed(offer, before):  # the first picture counts, also after a click that was left out
                 raise UnsafeGameState("Daily streak changed before Claim; refusing input")
+            self.check_streak(streak, day)
             clicked = self.first_claim_click(offer, give_up_at)
         clicked_again = False
         while True:
@@ -225,7 +235,7 @@ class DailyPanel(Menus):
                 # Counted for the whole run, because the slot may have to start over in between. It also counts
                 # if the words were gone again and nothing was pressed, or that could go on forever.
                 self.try_again_presses[slot] = tries + 1
-            elif offer.landed is None and not clicked_again and self.click_claim_again(offer):
+            elif offer.landed is None and not clicked_again and self.click_claim_again(offer, give_up_at):
                 clicked_again = True
             elif offer.landed is not None:
                 return offer.landed
@@ -251,18 +261,25 @@ class DailyPanel(Menus):
         """Whether this day comes next after this streak. Day 1 comes after 14, and after a lost streak."""
         return streak is not None and streak % 14 + 1 == day
 
-    def still_offered(self, offer: Offer, screen: np.ndarray, hidden_text_is_fine: bool = False) -> bool:
+    def check_streak(self, streak: int | None, day: int) -> None:
+        """One of the two was misread, so nothing may be claimed, even if a later picture can't be read."""
+        if streak is not None and not self.follows(streak, day):
+            raise UnsafeGameState(f"Streak {streak} doesn't go with Day {day}; refusing input")
+
+    def still_offered(self, offer: Offer, screen: np.ndarray, first_click: bool = False) -> bool:
         """Whether the panel is open and still offers this day, with the streak it had."""
         if not self.shows(screen, "daily_rewards") or self.has_landed(offer, screen):
             return False
         streak = self.read_streak(screen)
+        if first_click:
+            self.check_streak(streak, offer.day)
         if streak is not None and not self.follows(streak, offer.day):
             return False
         day = self.read_claim_button(screen)
         if day is not None:
             return day == offer.day
         # The cursor on the button highlights it and can make its text unreadable.
-        return hidden_text_is_fine and streak is not None and not self.says_claimed(screen)
+        return first_click and streak is not None and not self.says_claimed(screen)
 
     def wait_for_streak(self, offer: Offer) -> None:
         """Until the claim has landed, DBOG refused it, or nothing happened for a while."""
@@ -304,20 +321,23 @@ class DailyPanel(Menus):
                 time.sleep(1.0)  # or the old words would count as the answer
                 return
 
-    def click_claim_again(self, offer: Offer) -> bool:
-        """Click once more if the button still offers this same day. False means it wasn't clicked."""
+    def click_claim_again(self, offer: Offer, give_up_at: float) -> bool:
+        """Click once more if the button still offers this same day, but not after give_up_at.
+        False means it wasn't clicked."""
         logged = False
-        give_up_at = self.clock() + ANSWER_SECONDS
-        while self.clock() < give_up_at:
+        watch_until = self.clock() + ANSWER_SECONDS
+        while self.clock() < watch_until:
             screen = self.screenshot()
             if self.has_landed(offer, screen):
                 return False
             # The day can still be read for a moment on a panel that's closing.
-            if self.still_offered(offer, screen):
+            if self.still_offered(offer, screen) and self.clock() < give_up_at:
                 if not logged:
                     self.log(f"Slot {offer.slot}: Claim Day {offer.day} is still offered — clicking it once more")
                     logged = True
-                if self.click(*CLAIM_BUTTON, lambda screen: self.still_offered(offer, screen)):
+                if self.click(
+                    *CLAIM_BUTTON, lambda screen: self.still_offered(offer, screen) and self.clock() < give_up_at
+                ):
                     return True
                 if offer.landed is not None:
                     return False
@@ -337,7 +357,7 @@ class DailyPanel(Menus):
         try:
             clicked = self.click(
                 *CLAIM_BUTTON,
-                lambda screen: self.still_offered(offer, screen, hidden_text_is_fine=True) and self.clock() < give_up_at,
+                lambda screen: self.still_offered(offer, screen, first_click=True) and self.clock() < give_up_at,
                 before_button_send=before_button_send,
             )
         except (Exception, KeyboardInterrupt) as error:

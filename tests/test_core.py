@@ -1486,6 +1486,7 @@ class FinalAuditRegressionTests(unittest.TestCase):
         runner = bare_runner()
         runner.detector.matches.return_value = (True, 0.9)
         runner.detect_claim_day = mock.MagicMock(return_value=1)
+        runner.read_streak = mock.MagicMock(return_value=0)
         runner.screenshot = mock.MagicMock(side_effect=["f2", "f3", "f4"])
         clock = [0.0]
 

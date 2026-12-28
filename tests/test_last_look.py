@@ -115,15 +115,15 @@ def panel_picture(name):
     return cv2.imread(str(Path(__file__).parent / "fixtures" / f"daily_panel_2026_{name}.png"))
 
 
-def test_a_claimed_button_is_known_by_its_background():
+def test_a_claimed_button_is_known_by_its_colour():
     """The cursor is on the word in this picture, so it can't be read."""
     assert DailyPanel.read_claim_button(panel_picture("claimed")) is None
     assert DailyPanel.says_claimed(panel_picture("claimed"))
     assert not DailyPanel.says_claimed(panel_picture("claim_day1"))
 
 
-@pytest.mark.parametrize("brighter", [-15, 0, 7, 15])
-def test_only_a_grey_and_dark_button_counts_as_claimed(brighter):
+@pytest.mark.parametrize("brighter", [-15, 0, 7, 15, 16, 30, 60])
+def test_a_grey_button_counts_as_claimed_on_any_background(brighter):
     def picture(name):
         return np.clip(panel_picture(name).astype(int) + brighter, 0, 255).astype(np.uint8)
 
@@ -139,6 +139,42 @@ def test_a_day_that_does_not_follow_the_streak_is_not_claimed(rig):
         runner.claim()
 
     assert windows.pressed == [] and pending() is None
+
+
+@pytest.mark.parametrize("later", [None, 3])
+@pytest.mark.parametrize("wrong_picture", [1, 2])
+def test_a_streak_that_once_did_not_fit_the_day_stops_the_claim(rig, wrong_picture, later):
+    """The next picture can't be read, or fits again."""
+    runner, windows, _clock = rig
+    runner.mark_pending_claim = mock.Mock(side_effect=claim_state.mark_pending_claim)
+    before = dict(OFFERED, streak=None)
+    wrong = dict(OFFERED, streak=4 if wrong_picture == 1 else 6)
+    runner.frame = lambda: (
+        dict(CLAIMED, streak=5) if windows.pressed
+        else before if len(runner.pictures) + 1 < wrong_picture
+        else wrong if len(runner.pictures) + 1 == wrong_picture
+        else dict(OFFERED, streak=later))
+
+    with pytest.raises(errors.UnsafeGameState, match="doesn't go with Day 4"):
+        runner.claim()
+
+    assert windows.pressed == [] and pending() is None
+    assert runner.mark_pending_claim.call_count == wrong_picture - 1
+
+
+@pytest.mark.parametrize("then, day", [(dict(OFFERED), 4), (dict(OFFERED, streak=None, button=9), None)])
+def test_a_misread_day_is_read_again_on_the_open_panel(rig, then, day):
+    """So one bad reading costs neither the claim nor the slot's second try."""
+    runner, windows, _clock = rig
+    runner.detect_claim_day = lambda screen: screen["button"]
+    runner.frame = lambda: dict(OFFERED, button=9) if len(runner.pictures) < 4 else then
+
+    if day is None:
+        with pytest.raises(TimeoutError, match="did not settle"):
+            runner.settled_daily_screen(runner.frame())
+    else:
+        assert runner.detect_claim_day(runner.settled_daily_screen(runner.frame())) == day
+    assert windows.pressed == []
 
 
 @pytest.mark.parametrize("streak, day", [(0, 1), (13, 14), (14, 1), (None, 4)])
@@ -168,8 +204,8 @@ def test_a_button_that_says_claimed_is_not_pressed_even_if_the_streak_is_old(rig
     offered = panel_picture("claim_day1")
     claimed = offered.copy()
     claimed[700:780, 830:1090] = panel_picture("claimed")[700:780, 830:1090]
-    hovered = claimed.copy()
-    hovered[722:756, 850:1070] = (64, 72, 75)  # still offered, but the cursor hides the text
+    hovered = offered.copy()
+    hovered[722:756, 985:1070] = (64, 72, 75)  # still offered, but the cursor hides the day
     runner.detector = vision.VisualDetector()
     for name in ("read_claim_button", "says_claimed", "read_streak"):
         setattr(runner, name, getattr(DailyPanel, name))
@@ -394,6 +430,54 @@ def test_the_time_for_one_claim_does_not_start_over(rig, every_time):
         runner.claim()
 
     assert windows.pressed == [] and pending() is None and clock[0] < 60
+
+
+@pytest.mark.parametrize("save_takes, clicks", [(20, 2), (24.5, 1), (29, 1)])
+@pytest.mark.parametrize("lands", [False, True])
+def test_the_second_click_has_the_same_time_limit(rig, save_takes, clicks, lands):
+    """The claim is still watched after that, because the first click may have worked."""
+    runner, windows, clock = rig
+
+    def slow_save(*args):
+        claim_state.mark_pending_claim(*args)
+        clock[0] += save_takes
+
+    runner.mark_pending_claim = slow_save
+    runner.frame = lambda: CLAIMED if lands and windows.times and clock[0] > windows.times[0] + 8 else OFFERED
+
+    if lands:
+        assert runner.claim() is CLAIMED
+    else:
+        with pytest.raises(errors.UnsafeGameState, match="never advanced"):
+            runner.claim()
+
+    assert len(windows.pressed) == clicks and all(when < 30 for when in windows.times)
+
+
+def test_the_second_click_is_too_late_on_its_own_last_picture(rig):
+    runner, windows, clock = rig
+    runner.log = mock.Mock()
+    began = []
+
+    def slow_save(*args):
+        claim_state.mark_pending_claim(*args)
+        clock[0] += 23.3
+
+    runner.mark_pending_claim = slow_save
+
+    def frame():
+        if windows.aims == 5:  # the first click, three looks for Try Again, and now the second click
+            began.append(clock[0])
+            clock[0] = max(clock[0], 30.1)
+        return OFFERED
+
+    runner.frame = frame
+
+    with pytest.raises(errors.UnsafeGameState, match="never advanced"):
+        runner.claim()
+
+    assert 29 < began[0] < 30 and len(windows.pressed) == 1
+    assert windows.aims == 5 and runner.log.call_count == 1  # it isn't aimed again once the time is up
 
 
 def test_a_slot_that_ran_out_of_time_gets_no_click(rig):
