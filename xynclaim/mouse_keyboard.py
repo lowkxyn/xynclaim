@@ -15,7 +15,7 @@ from xynclaim.roblox_window import SCREEN_HEIGHT, SCREEN_WIDTH, RobloxGeometry
 # DBOG looks at the keyboard once per frame, and a key that comes sooner after a click can get lost.
 KEYBOARD_REACHES_FIELD_SECONDS = 0.2
 POINTER_TOLERANCE = 2  # pixels Windows may round the cursor's place by
-PICTURE_SECONDS = 1.5  # how old the picture a click relies on may be
+PICTURE_SECONDS = 1.5  # how old the picture a click or key relies on may be
 
 
 class DirectInput:
@@ -161,11 +161,9 @@ class DirectInput:
         if not look():
             raise ScreenChanged
         focus_guard()
-        self._check_window()  # a moved window has another button here
         # A paid button is on the same panel as Claim, so where the cursor was sent isn't enough.
         self._check_pointer(x, y)
-        if time.monotonic() - looked >= PICTURE_SECONDS:
-            raise ScreenChanged
+        self.check_picture_still_fits(looked)
         if before_button_send is not None:
             before_button_send()
         try:
@@ -189,6 +187,12 @@ class DirectInput:
             except Exception:
                 pass
             raise
+
+    def check_picture_still_fits(self, looked: float) -> None:
+        """The last check before a click or key that relies on a picture taken at this moment."""
+        self._check_window()  # a moved window has something else here
+        if time.monotonic() - looked >= PICTURE_SECONDS:
+            raise ScreenChanged
 
     def _check_window(self) -> None:
         if roblox_window.client_geometry(self.geometry.hwnd) != self.geometry:

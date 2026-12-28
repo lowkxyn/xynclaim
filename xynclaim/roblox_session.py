@@ -67,7 +67,7 @@ class RobloxSession(DailyPanel):
             rollback_guard=self.require_focus,
         )
         self._window_restore = self._window_restore or before  # still there if a pause couldn't put it back
-        self.wait_until_window_settles(only_this_roblox)
+        self.wait_until_window_settles(only_this_roblox=True)
         if (self.geometry.width, self.geometry.height) != (SCREEN_WIDTH, SCREEN_HEIGHT):
             raise RuntimeError(
                 f"Roblox client must be {SCREEN_WIDTH}x{SCREEN_HEIGHT}, got "
@@ -78,13 +78,15 @@ class RobloxSession(DailyPanel):
         self.input.set_geometry(self.geometry)
 
     def wait_until_window_settles(self, only_this_roblox: bool = False) -> None:
-        # The slots belong to this Roblox's account. At the start of a run any window will do.
-        only_this_roblox = only_this_roblox or bool(self.confirmed_roblox)
+        # The slots belong to this Roblox's account. Only one that a new run has just opened may still
+        # start over as another process.
+        only_this_roblox = only_this_roblox or bool(self.confirmed_roblox) or not self.opened_roblox
 
         def keep_waiting() -> None:
             self.check_stopped()
-            if only_this_roblox:
-                self.check_roblox_is_open()
+            # Not the window: Roblox may replace that while it starts.
+            if only_this_roblox and self.roblox_handle and not self.process_running():
+                raise RobloxClosed("Roblox closed during the run")
 
         self.geometry = roblox_window.wait_for_stable_geometry(
             self.geometry.hwnd, cancel_check=keep_waiting, process_id=self.roblox_pid if only_this_roblox else None
@@ -258,6 +260,7 @@ class RobloxSession(DailyPanel):
             if geometry is not None:
                 self.log("Roblox is already running — attaching to it")
                 self.attach_roblox_process(geometry)
+                own, only_this_roblox = self.roblox_pid, True
                 if roblox_window.focus_roblox(geometry.hwnd):
                     return True
             if only_this_roblox and not self.process_running():
@@ -306,7 +309,9 @@ class RobloxSession(DailyPanel):
         deadline = self.clock() + LAUNCH_TIMEOUT
         while self.clock() < deadline:
             self.check_stopped()
-            geometry = roblox_window.find_roblox_window()
+            geometry = roblox_window.find_roblox_window(self.confirmed_roblox)
+            if geometry is None and self.confirmed_roblox and not self.process_running():
+                raise RobloxClosed("Roblox closed while it was opening")
             if geometry is not None:
                 self.attach_roblox_process(geometry)
                 if self.opens_its_own:

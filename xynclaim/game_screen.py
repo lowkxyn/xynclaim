@@ -78,6 +78,10 @@ class GameScreen:
         if self.stop_event.is_set() and not self._tidying_up:
             raise RunStopped
 
+    def check_slot_time(self) -> None:
+        if self._slot_ends_at is not None and self.clock() >= self._slot_ends_at:
+            raise TookTooLong(f"This slot took more than {SLOT_SECONDS / 60:.0f} minutes")
+
     def normal_input_guard(self) -> None:
         """Have Roblox in front, unless the run was stopped."""
         self.check_stopped()
@@ -88,6 +92,7 @@ class GameScreen:
         """The last check before a button or key goes down. It never waits for Roblox or takes the
         focus back: by then the game may show something else, and Ctrl may be held down."""
         self.check_stopped()
+        self.check_slot_time()
         if not self.roblox_in_front():
             raise LookAgain
 
@@ -161,10 +166,13 @@ class GameScreen:
         if now - self._last_left_out > ANOTHER_MATTER_SECONDS:
             self._not_clicked_since = None
         elif now - self._not_clicked_since >= NOT_CLICKED_SECONDS:
-            self._not_clicked_since = None
-            if self._mouse_was_moved:
-                raise FocusLost("The mouse kept being moved, so nothing could be clicked. Leave it alone and run again")
-            raise UnsafeGameState("The game kept showing something else right before a click, so nothing was clicked")
+            raise self.no_click_got_through()
+
+    def no_click_got_through(self) -> Exception:
+        self._not_clicked_since = None
+        if self._mouse_was_moved:
+            return FocusLost("The mouse kept being moved, so nothing could be clicked. Leave it alone and run again")
+        return UnsafeGameState("The game kept showing something else right before a click, so nothing was clicked")
 
     def point_at(self, x: int, y: int) -> bool:
         """Put the cursor somewhere in the game without clicking. False means it didn't, like click."""
@@ -190,10 +198,12 @@ class GameScreen:
         """Keys go wherever the game is, so each one needs a picture of the text field, like a click."""
         def guard() -> None:
             self.press_guard()
+            looked = time.monotonic()
             screen = self.capture.grab()
             if roblox_box(screen) is not None or not look(screen):
                 raise ScreenChanged
             self.press_guard()
+            self.input.check_picture_still_fits(looked)
 
         return guard
 
@@ -306,8 +316,7 @@ class GameScreen:
         """What the game shows now. This is where a run waits while another window is in front."""
         while True:
             self.normal_input_guard()
-            if self._slot_ends_at is not None and self.clock() >= self._slot_ends_at:
-                raise TookTooLong(f"This slot took more than {SLOT_SECONDS / 60:.0f} minutes")
+            self.check_slot_time()
             self.check_roblox_is_open()
             geometry = roblox_window.client_geometry(self.geometry.hwnd)
             picture = self.capture.grab()

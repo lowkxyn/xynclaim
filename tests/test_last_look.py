@@ -122,6 +122,45 @@ def test_a_claimed_button_is_known_by_its_background():
     assert not DailyPanel.says_claimed(panel_picture("claim_day1"))
 
 
+@pytest.mark.parametrize("brighter", [-15, 0, 7, 15])
+def test_only_a_grey_and_dark_button_counts_as_claimed(brighter):
+    def picture(name):
+        return np.clip(panel_picture(name).astype(int) + brighter, 0, 255).astype(np.uint8)
+
+    assert DailyPanel.says_claimed(picture("claimed"))
+    assert not DailyPanel.says_claimed(picture("claim_day1"))
+
+
+def test_a_day_that_does_not_follow_the_streak_is_not_claimed(rig):
+    runner, windows, _clock = rig
+    runner.frame = lambda: dict(OFFERED, streak=4)
+
+    with pytest.raises(errors.UnsafeGameState):
+        runner.claim()
+
+    assert windows.pressed == [] and pending() is None
+
+
+@pytest.mark.parametrize("streak, day", [(0, 1), (13, 14), (14, 1), (None, 4)])
+def test_a_day_that_follows_the_streak_is_claimed(rig, streak, day):
+    runner, windows, _clock = rig
+    offered, landed = dict(OFFERED, streak=streak, button=day), dict(CLAIMED, streak=day)
+    runner.frame = lambda: landed if windows.pressed else offered
+
+    assert runner.click_claim_button(1, day, lambda screen: runner.confirm_claim_day(screen, day)) is landed
+    assert len(windows.pressed) == 1
+
+
+def test_a_claim_that_was_seen_to_land_stays_landed(rig):
+    runner, windows, _clock = rig
+    runner.frame = lambda: CLAIMED if len(runner.pictures) == 1 else OFFERED
+
+    with pytest.raises(errors.UnsafeGameState):
+        runner.claim()
+
+    assert windows.pressed == [] and pending() is None
+
+
 @pytest.mark.parametrize("hidden", [False, True])
 def test_a_button_that_says_claimed_is_not_pressed_even_if_the_streak_is_old(rig, hidden):
     """The button changes a moment before the streak does."""
@@ -338,7 +377,47 @@ def test_a_picture_that_took_too_long_is_not_trusted(rig):
     assert windows.pressed == [] and pending() is None
 
 
+@pytest.mark.parametrize("every_time", [False, True])
+def test_the_time_for_one_claim_does_not_start_over(rig, every_time):
+    """Saving the note takes longer than a pause between two different clicks."""
+    runner, windows, clock = rig
+    windows.mouse_moves = 10_000 if every_time else 50
+
+    def slow_save(*args):
+        claim_state.mark_pending_claim(*args)
+        clock[0] += 13 if every_time or windows.aims == 50 else 0
+
+    runner.mark_pending_claim = slow_save
+    runner.frame = lambda: CLAIMED if windows.pressed else OFFERED
+
+    with pytest.raises((errors.UnsafeGameState, errors.FocusLost)):
+        runner.claim()
+
+    assert windows.pressed == [] and pending() is None and clock[0] < 60
+
+
+def test_a_slot_that_ran_out_of_time_gets_no_click(rig):
+    runner, windows, clock = rig
+    runner._slot_ends_at = 600
+    clock[0] = 599.95
+
+    with pytest.raises(errors.TookTooLong):
+        runner.claim()
+
+    assert windows.pressed == [] and pending() is None
+
+
 # Try Again
+
+
+@pytest.mark.parametrize("streak", [None, 4, 6])
+def test_try_again_needs_the_old_streak(rig, streak):
+    runner, windows, _clock = rig
+    runner.frame = lambda: dict(REFUSED, streak=streak)
+
+    runner.press_try_again(Offer(1, 4, 3), 0)
+
+    assert windows.pressed == []
 
 
 def test_try_again_needs_the_daily_panel(rig):
@@ -441,6 +520,29 @@ def test_no_key_is_sent_once_the_panel_is_gone(typing, keys_before):
         runner.join_private_server()
 
     assert len(keys) == keys_before and windows.pressed == [FIELD]
+
+
+@pytest.mark.parametrize("change", ["slow picture", "moved window", "stop"])
+def test_no_letter_is_typed_when_something_changed_during_its_picture(typing, monkeypatch, change):
+    runner, windows, clock, keys = typing
+
+    def look(_screen):
+        if change == "slow picture":
+            clock[0] += 2
+        elif change == "moved window":
+            windows.window = roblox_window.RobloxGeometry(100, 40, 40, 1920, 1080)
+        else:
+            runner.stop_event.set()
+        return True
+
+    try:
+        assert not runner.type_letter("X", look)
+    except RuntimeError as error:
+        assert "geometry" in str(error)
+    except errors.RunStopped:
+        pass
+
+    assert keys == []
 
 
 def test_a_code_field_that_comes_and_goes_ends_the_typing(typing):
@@ -614,6 +716,86 @@ def test_a_roblox_you_opened_yourself_needs_your_yes(play, when):
     assert not input_sent(game, 460, 800)
     assert len(moments(game, "This isn't the Roblox the run was using")) == 1
     assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+
+
+@pytest.mark.parametrize("later", [0, 20])
+def test_the_roblox_you_said_yes_to_is_not_replaced_while_it_opens(play, monkeypatch, later):
+    """RESUME opens Roblox itself. That one doesn't come to the front and closes, and another one opens."""
+    def closes(game, runner):
+        real = roblox_window.focus_roblox
+
+        def focus(hwnd):
+            if runner.confirmed_roblox != 4243:
+                return real(hwnd)
+            monkeypatch.setattr(roblox_window, "focus_roblox", real)
+            game.close_roblox()
+            game.after(later, game.open_roblox) if later else game.open_roblox()
+            return False
+
+        monkeypatch.setattr(roblox_window, "focus_roblox", focus)
+        resume(game, runner)
+
+    game, report = play({1: Slot(streak=3), 2: Slot()},
+                        at_pause((300, close_roblox), (400, closes), (600, resume), (800, resume)))
+
+    assert len(moments(game, "This isn't the Roblox the run was using")) == 1
+    assert not input_sent(game, 420, 800 if later else 600)  # the first RESUME after the question is the yes
+    assert game.claims == [(1, 4), (2, 1)] and report.errors == []
+
+
+@pytest.mark.parametrize("when", ["ensure_roblox_window", "wait_until_window_settles"])
+def test_the_roblox_a_run_starts_with_is_not_replaced(play, monkeypatch, when):
+    def setup(game, runner):
+        def swap():
+            game.close_roblox()
+            game.open_roblox()
+
+        if when == "wait_until_window_settles":
+            settle = runner.wait_until_window_settles
+
+            def swap_first(*args):
+                runner.wait_until_window_settles = settle
+                swap()
+                settle(*args)
+
+            runner.wait_until_window_settles = swap_first
+        else:
+            focus = roblox_window.focus_roblox
+
+            def fail_once(_hwnd):
+                monkeypatch.setattr(roblox_window, "focus_roblox", focus)
+                swap()
+                return False
+
+            monkeypatch.setattr(roblox_window, "focus_roblox", fail_once)
+
+    game, report = play({1: Slot(streak=3)}, setup, game=ALREADY_OPEN)
+
+    assert game.claims == [] and not input_sent(game, 0, 10_000)
+    assert "Roblox closed" in report.errors[0]
+
+
+@pytest.mark.parametrize("settled_before", [False, True])
+def test_a_roblox_the_run_opened_may_only_start_over_until_it_settled(play, settled_before):
+    """Roblox can replace its window, and at the first launch also itself, before it's ready."""
+    def setup(game, runner):
+        settle, times = runner.wait_until_window_settles, []
+
+        def swap(*args, **options):
+            times.append(1)
+            if len(times) == 1 + settled_before:
+                game.close_roblox()
+                game.open_roblox()
+            settle(*args, **options)
+
+        runner.wait_until_window_settles = swap
+
+    game, report = play({1: Slot(streak=3)}, setup)
+
+    if settled_before:
+        assert game.claims == [] and "Roblox closed" in report.errors[0]
+    else:
+        assert game.claims == [(1, 4)] and report.errors == []
 
 
 def test_a_roblox_you_opened_yourself_is_left_alone_without_a_yes(play):
