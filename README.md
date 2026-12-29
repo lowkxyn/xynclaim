@@ -116,7 +116,7 @@ Add `--public-fallback` only if public-server entry is acceptable after a reject
 - The app can classify the known global-lock receipt, but it does not OCR every reward toast.
 - DBOG’s missed-day behavior and reset time are not confirmed by official documentation.
 
-XynClaim is an unofficial community tool. It is not affiliated with Roblox or the Dragon Generations developers. Automating game input may be against Roblox's Terms of Use; use it at your own risk.
+XynClaim is an unofficial community tool. It is not affiliated with Roblox or the Dragon Generations developers. Roblox hasn't approved it. Its rules don't name macros or auto-clickers, but they don't allow them either, and Roblox can suspend or delete any account it thinks broke them. Use it at your own risk.
 
 ## Community
 

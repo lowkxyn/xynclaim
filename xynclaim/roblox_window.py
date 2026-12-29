@@ -219,8 +219,8 @@ def process_id(hwnd: int) -> int:
 def _process_image_name(hwnd: int) -> str:
     pid = wintypes.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
-    handle = ctypes.windll.kernel32.OpenProcess(0x0400 | 0x0010, False, pid)
+    # Enough for the program's name. It doesn't ask for permission to read the program's memory.
+    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return ""
     try:

@@ -213,3 +213,26 @@ def test_fresh_launch_never_presses_m():
         runner.finish_launch(already_running=False)
 
     runner.prepare_menu.assert_not_called()
+
+
+@pytest.mark.parametrize("ask", ["program name", "how long it has run", "hold it for a run"])
+def test_never_asks_for_access_to_another_programs_memory(monkeypatch, ask):
+    asked_for = []
+
+    def open_process(access, _inherit, _pid):
+        asked_for.append(access)
+        return 0
+
+    monkeypatch.setattr(roblox_window.ctypes.windll.kernel32, "OpenProcess", open_process)
+    monkeypatch.setattr(roblox_window, "process_id", lambda _hwnd: 4321)
+    if ask == "program name":
+        assert roblox_window._process_image_name(0) == ""
+    elif ask == "how long it has run":
+        assert roblox_window._process_age_seconds(4321) is None
+    else:
+        with pytest.raises(RuntimeError, match="safe handle"):
+            bare_runner().attach_roblox_process(SimpleNamespace(hwnd=1))
+
+    # Start a thread in it, change its memory, read it, write it, copy its handles.
+    memory_rights = 0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0040
+    assert asked_for and not any(access & memory_rights for access in asked_for)
